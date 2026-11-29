@@ -5,7 +5,7 @@
 import { classSnapshotOfLesson, studentLessonTrend, formatRank, studentLessonRow } from '@/lib/lessonStats';
 import { getLessonFullScore } from '@/lib/lessonFullScore';
 import { buildTSV, clipboardLessonNumbers, parseClipboardTable, isNonQuizColumn } from '@/lib/docSync';
-import { attendanceKind, isAbsentRecord, isTransferRecord, isQuizAssessed, isTransferIn, hasQuizScores } from '@/lib/attendance';
+import { attendanceKind, attendanceRateOf, isRecordedQuiz, transferDisplayLabel, isAbsentRecord, isTransferRecord, isQuizAssessed, isTransferIn, hasQuizScores } from '@/lib/attendance';
 import { buildDynamicVariables, generatePersonalFeedback, generatePrivateFeedback, generateFourInOne, generatePraise } from '@/lib/feedbackTemplates';
 import { computeStudentReportStats, computeClassReportStats, isReportAssessed } from '@/lib/reportStats';
 import { collectQuestionTypeStats, questionTypeKey } from '@/lib/questionTypeStats';
@@ -28,6 +28,7 @@ import {
 import type { LessonConfig, QuestionType, StudentRecord, ClassStats } from '@/types';
 import { pushSnapshotConditional, pushLocalSnapshot, fetchCloudState } from '@/lib/cloudSync';
 import { isFullAttendance, isCumulativeFullAttendance, isListeningEligible, rankForLeaderboard, FENGYUN_LIMIT, groupFengyunAwards, buildFengyunRows } from '@/lib/leaderboardRules';
+import { applyRosterChanges, enrolledStudents, planStudentTransfer, repeatedTransferIns, rosterForLesson, shouldJoinOnImport } from '@/lib/classRoster';
 import { createStudentActivityContext, isStudentActiveAtLesson, isStudentActiveForRange } from '@/lib/studentEligibility';
 import { getOverallFeedback, getTrajectoryFeedback } from '@/lib/reportFeedback';
 
@@ -1031,6 +1032,61 @@ group('教师精灵导出列映射');
   check(noThird.header.length === 4 && noThird.data[0].length === 4, '未选择第三段时不额外输出 E 列');
 }
 
+group('临时调课、离班和正式转班');
+{
+  const quiz = { ...cfg, questionTypes: [
+    { id: 'q', name: '小测', fullScore: 10, order: 0 },
+    { id: 'oral', name: '口语得分', fullScore: 100, order: 1, excludeFromTotal: true },
+  ] };
+  const row = (studentName: string, lessonNumber: number, attendance: string, scores: Record<string, number> = {}) =>
+    rec({ id: `${studentName}-${lessonNumber}`, studentName, lessonNumber, attendance, scores });
+  const tripIn = row('临时生', 2, '调入');
+  const tripOut = row('本班甲', 2, '调出', { q: 10 });
+  const legacyOral = row('本班甲', 3, '调课', { oral: 95 });
+  check(isTransferIn(tripIn, quiz) && !isRecordedQuiz(tripIn, quiz), '明确调入可编辑，未录分不占小测名次');
+  check(isRecordedQuiz({ ...tripIn, scores: { q: 0 } }, quiz), '明确调入可登记真实零分');
+  check(!isQuizAssessed(tripOut, quiz) && !isRecordedQuiz(tripOut, quiz), '明确调出即使有残留分数也不参测');
+  check(transferDisplayLabel(legacyOral, quiz).includes('调出'), '旧调课只有口语时仍显示调出');
+  check(attendanceRateOf(['准时', '请假', '调入', '调出']) === 50, '调入和调出不改变正式出勤率分母');
+  check(!shouldJoinOnImport('调入↩️') && !shouldJoinOnImport('调出➡️') && shouldJoinOnImport('准时'), '导入调课行不写入正式名单');
+
+  const target = {
+    id: 'target', name: '目标班', students: ['临时生', '本班甲', '本班乙', '还没到课次'],
+    studentJoinLesson: { 临时生: 2, 本班甲: 1, 本班乙: 1, 还没到课次: 9 },
+    lessonConfigs: { 2: quiz, 3: quiz, 4: quiz },
+    records: [tripIn, tripOut, row('本班乙', 2, '准时', { q: 7 }),
+      row('临时生', 3, '调课', { q: 9 }), row('临时生', 4, '', {}),
+      row('本班乙', 4, '准时', { q: 10 })],
+  };
+  const configAt = () => quiz;
+  const today = rosterForLesson(target, 2, configAt);
+  const next = rosterForLesson(target, 4, configAt);
+  check(today.students.includes('临时生') && !today.enrolled.includes('临时生'), '旧版误加入名单的调入学员当课可见，仍识别为临时');
+  check(!next.students.includes('临时生') && !next.missing.includes('临时生'), '临时学员下课不显示，旧空白行也不会误报');
+  check(!next.eligibleForLeaving.includes('本班甲') && next.enrolled.includes('本班甲'), '本班学员最近为调出时保留在读，排除离班操作');
+  check(!next.students.includes('还没到课次'), '尚未正式入班学员不进入本课名单');
+  check(repeatedTransferIns(target, 2, configAt).length === 0 && repeatedTransferIns(target, 4, configAt)[0]?.lessons.join() === '2,3', '两次不同课次调入才提示，空白行不计次');
+  check(repeatedTransferIns({ ...target, records: target.records.filter(r => r.lessonNumber !== 3).concat(tripIn) }, 4, configAt).length === 0, '同一课次重复登记只计一次调入');
+
+  const original = {
+    id: 'source', name: '原班', students: ['临时生'],
+    lessonConfigs: {}, records: [row('临时生', 7, '准时', { q: 10 })],
+  };
+  const classes = { source: original, target };
+  const plan = planStudentTransfer(classes, '临时生', 'source', 'target');
+  const moved = applyRosterChanges(classes, '临时生', plan);
+  check(moved.source.studentLeaveLesson?.临时生 === 8 && moved.target.studentJoinLesson?.临时生 === 5, '正式转班在两班各自的课次生效');
+  check(moved.source.records === original.records && moved.target.records === target.records, '正式转班不改两班历史记录');
+  check(enrolledStudents(moved.target).includes('临时生') && !repeatedTransferIns(moved.target, 5, configAt).length, '转班后成为正式学员，提示消失');
+  const restored = applyRosterChanges(moved, '临时生', plan, true);
+  check(restored.source.students.includes('临时生') && !enrolledStudents(restored.target).includes('临时生'), '撤销准确恢复原班正式资格和目标班临时身份');
+  const established = { ...target, studentConfirmedEnrollment: { 临时生: true as const } };
+  const both = { source: original, target: established };
+  const known = planStudentTransfer(both, '临时生', 'source', 'target');
+  check(applyRosterChanges(applyRosterChanges(both, '临时生', known), '临时生', known, true).target === established, '目标班已有同名学员时撤销不修改该班');
+  check(applyRosterChanges(moved, '临时生', plan) === moved, '同一转班结果重复提交不会覆盖新状态');
+}
+
 group('表扬榜：离班学员有效性');
 {
   const history = [
@@ -1101,13 +1157,13 @@ group('表扬榜：离班学员有效性');
   check(!isListeningEligible(rec({ listeningScore: 12, attendance: '请假🏫' })), '课后任务：请假即使残留分数也不入榜');
 
   const mixedFullScores = [
-    rec({ id: 'raw-high', studentName: '原始分高', lessonNumber: 3, totalScore: 90, correctRate: 80 }),
-    rec({ id: 'rate-high', studentName: '正确率高', lessonNumber: 3, totalScore: 20, correctRate: 100 }),
+    rec({ id: 'raw-high', studentName: '原始分高', lessonNumber: 3, scores: { a: 90 }, totalScore: 90, correctRate: 80 }),
+    rec({ id: 'rate-high', studentName: '正确率高', lessonNumber: 3, scores: { a: 20 }, totalScore: 20, correctRate: 100 }),
   ];
   const rateRankedPraise = generatePraise(
     3,
     mixedFullScores,
-    { questionTypes: [], feedbackTemplate: '', praiseTemplate: '【表彰内容】', homeworkText: '', passThreshold: 80 } as unknown as LessonConfig,
+    { questionTypes: [{ id: 'a', name: '小测', fullScore: 100, order: 0 }], feedbackTemplate: '', praiseTemplate: '【表彰内容】', homeworkText: '', passThreshold: 80 } as unknown as LessonConfig,
     { avgScore: 0 } as unknown as ClassStats,
     n => n,
     'entrance',
@@ -1403,7 +1459,7 @@ group('伴学萌宠：积分推导与养成');
   const cls = {
     id: 'c1', name: '测试班', students: ['小明'],
     lessonConfigs: { '1': { questionTypes: [{ id: 'q1', name: '基础', fullScore: 100, order: 0 }], attendanceOptions: [], homeworkOptions: [], listeningOptions: [], feedbackTemplate: '', praiseTemplate: '', homeworkText: '' } },
-    records: [rec({ id: 'r1', studentName: '小明', lessonNumber: 1, homeworkStatus: '已完成', listeningStatus: '已完成', listeningScore: 0, totalScore: 100 })],
+    records: [rec({ id: 'r1', studentName: '小明', lessonNumber: 1, homeworkStatus: '已完成', listeningStatus: '已完成', listeningScore: 0, scores: { q1: 100 }, totalScore: 100 })],
   } as unknown as Parameters<typeof settleClassPets>[0];
 
   const events = autoEventsForRecord(cls.records[0], cls, settings, '2026-10-28T00:00:00Z');

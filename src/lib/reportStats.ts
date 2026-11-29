@@ -6,7 +6,7 @@
 // 现在：入参明确、返回类型明确（见 reportStats.types.ts 的使用处），
 // 组件只负责装配数据与渲染，统计逻辑可被单独断言。
 import type { StudentRecord, LessonConfig } from '@/types';
-import { attendanceKind, isAbsentRecord, isQuizAssessed, hasLessonQuizInput } from '@/lib/attendance';
+import { attendanceKind, isAbsentRecord, isQuizAssessed, hasLessonQuizInput, transferDisplayLabel } from '@/lib/attendance';
 import { optionToneLevel } from '@/lib/optionTone';
 import { collectQuestionTypeStats, type QuestionTypeStat } from '@/lib/questionTypeStats';
 
@@ -68,6 +68,17 @@ export function isReportAssessed(record: StudentRecord, config?: LessonConfig): 
   return isQuizAssessed(record, config) && hasRegisteredQuizScore(record, config);
 }
 
+function attendanceCounts(records: StudentRecord[], options: string[], configs: Record<string, LessonConfig>) {
+  const counts = new Map(options.filter(option => attendanceKind(option) !== 'transfer').map(option => [option, 0]));
+  for (const row of records) {
+    if (!row.attendance) continue;
+    const label = attendanceKind(row.attendance) === 'transfer'
+      ? transferDisplayLabel(row, configs[row.lessonNumber]) : row.attendance;
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return Array.from(counts, ([option, count]) => ({ option, count }));
+}
+
 /** 个人报告统计 */
 export function computeStudentReportStats(
   studentRecords: StudentRecord[],
@@ -124,7 +135,7 @@ export function computeStudentReportStats(
     const optionCounts = (opts: string[], pick: (r: typeof studentRecords[number]) => string | undefined) =>
       opts.map(opt => ({ option: opt, count: studentRecords.filter(r => pick(r) === opt).length }))
         .filter(x => x.count > 0 || opts.length <= 6);
-    const attendanceBreakdown = optionCounts(attendanceOptions, r => r.attendance);
+    const attendanceBreakdown = attendanceCounts(studentRecords, attendanceOptions, lessonConfigs);
     const homeworkBreakdown = optionCounts(homeworkOptions, r => r.homeworkStatus);
     const listeningBreakdown = optionCounts(listeningOptions, r => r.listeningStatus);
 
@@ -228,7 +239,7 @@ export function computeClassReportStats(
     // 动态维度：以「当前配置里出现过的选项」为准统计，选项改文案后无需改代码
     const classOptionCounts = (opts: string[], pick: (r: typeof classReportRecords[number]) => string | undefined) =>
       opts.map(opt => ({ option: opt, count: classReportRecords.filter(r => pick(r) === opt).length }));
-    const attendanceBreakdown = classOptionCounts(attendanceOptions, r => r.attendance);
+    const attendanceBreakdown = attendanceCounts(classReportRecords, attendanceOptions, lessonConfigs);
     const homeworkBreakdown = classOptionCounts(homeworkOptions, r => r.homeworkStatus);
     const listeningBreakdown = classOptionCounts(listeningOptions, r => r.listeningStatus);
 

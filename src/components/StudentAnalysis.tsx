@@ -31,7 +31,7 @@ import {
   CalendarCheck, BookOpen, Mic, Trophy, Layers, FileText, Target, Download } from 'lucide-react';
 import type { StudentRecord, LessonConfig, SchoolScore } from '@/types';
 
-import { attendanceRateOf, isQuizAssessed, isRecordedQuiz } from '@/lib/attendance';
+import { attendanceRateOf, isAbsentRecord, isQuizAssessed, isRecordedQuiz } from '@/lib/attendance';
 import {
   AXIS_TICK, AXIS_TICK_SM, AXIS_TICK_XS, GRID, TOOLTIP_CONTENT, TOOLTIP_LABEL,
   LEGEND_STYLE, LEGEND_STYLE_SM, CHART_GOOD, CHART_WARN, CHART_NEUTRAL,
@@ -198,8 +198,8 @@ export function StudentAnalysis({
   const rateOfQt = (record: StudentRecord, qtName: string): number | null => {
     const cfg = getLessonConfig(currentClassData.classId, record.lessonNumber);
     const qt = cfg.questionTypes.find(q => q.name === qtName);
-    if (!qt || !qt.fullScore) return null;
-    const raw = record.scores[qt.id] as unknown;
+    if (!qt || !qt.fullScore || isAbsentRecord(record) || (!qt.excludeFromTotal && !isQuizAssessed(record, cfg))) return null;
+    const raw = record.scores?.[qt.id] as unknown;
     if (raw === undefined || raw === null || String(raw).trim() === '') return null;
     const v = Number(raw);
     if (!Number.isFinite(v)) return null;
@@ -256,7 +256,7 @@ export function StudentAnalysis({
   // 板块得分率对比（2026-10-16 按大类聚合）：本人 vs 班级平均
   const qtCompareData = useMemo(() => {
     if (qtNamesWithData.length === 0) return [];
-    const classPool = (classRecords || []).filter(r => isQuizAssessed(r, getLessonConfig(currentClassData.classId, r.lessonNumber)));
+    const classPool = classRecords || [];
     const avg = (a: number[]) => a.length ? Math.round((a.reduce((x, y) => x + y, 0) / a.length) * 10) / 10 : 0;
     const mineItems = qtNamesWithData.map(name => {
       const pcts = records.map(r => rateOfQt(r, name)).filter((v): v is number => v != null);

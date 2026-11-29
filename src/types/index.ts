@@ -146,6 +146,8 @@ export interface Class {
    * 从该课次起学员不再属于本班；历史记录保留，但不得再进入该课次及之后的表扬榜/全勤统计。
    */
   studentLeaveLesson?: { [studentName: string]: number };
+  /** 已核实名单归属，供旧数据中只有调课记录的学员辨认正式入班。 */
+  studentConfirmedEnrollment?: Record<string, true>;
 }
 
 // 预存反馈素材（全局按课次组织；素材以链接形式存储）

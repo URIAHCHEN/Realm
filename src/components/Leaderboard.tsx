@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/select';
 import { Trophy, Star, TrendingUp, Mic, BookOpen, Users, Copy, Check, Crown, Sparkles, Award, PartyPopper, Download, FileSpreadsheet, FileJson, ChevronDown, ChevronUp, FileText, Image as ImageIcon } from 'lucide-react';
 import { copyToClipboard , csvCell, sanitizeFileName } from '@/lib/feedbackTemplates';
-import { isAbsentRecord } from '@/lib/attendance';
+import { isAbsentRecord, isRecordedQuiz, isTransferRecord } from '@/lib/attendance';
 import { isCumulativeFullAttendance, isListeningEligible, listeningScoreOf, rankForLeaderboard, FENGYUN_LIMIT, buildFengyunRows } from '@/lib/leaderboardRules';
 import { createStudentActivityContext, isStudentActiveAtLesson, isStudentActiveForRange } from '@/lib/studentEligibility';
 import { optionToneLevel } from '@/lib/optionTone';
@@ -25,6 +25,7 @@ interface LeaderboardProps {
   records: StudentRecord[];
   lessonConfig: LessonConfig;
   lessonNumber: number;
+  configAtLesson: (lesson: number) => LessonConfig | undefined;
   getNickname: (name: string) => string;
   /** 共用 ClassStats 而非内联结构：新增字段（registeredCounts）时不必逐个组件改 */
   calculateClassStats: (records: StudentRecord[], questionTypes: QuestionType[], customFields?: LessonConfig['customFields']) => ClassStats;
@@ -95,6 +96,7 @@ export function Leaderboard({
   records,
   lessonConfig,
   lessonNumber,
+  configAtLesson,
   getNickname,
   calculateClassStats,
   students = [],
@@ -161,11 +163,11 @@ export function Leaderboard({
 
   // 本期表彰只纳入截至范围终点仍在读的学员；离班前历史仍可切到具体历史范围查看。
   const rangeRecords = useMemo(() =>
-    records.filter(r =>
-      effectiveRange.includes(r.lessonNumber)
-      && isStudentActiveForRange(activity, r.studentName, rangeEnd)
-      && isStudentActiveAtLesson(activity, r.studentName, r.lessonNumber)
-    ),
+    records.filter(r => effectiveRange.includes(r.lessonNumber) && (
+      (r.lessonNumber === rangeEnd && isTransferRecord(r))
+      || (isStudentActiveForRange(activity, r.studentName, rangeEnd)
+        && isStudentActiveAtLesson(activity, r.studentName, r.lessonNumber))
+    )),
     [records, effectiveRange, activity, rangeEnd]
   );
 
@@ -183,8 +185,7 @@ export function Leaderboard({
   const lessonRecords = useMemo(() =>
     records.filter(r =>
       r.lessonNumber === lessonNumber
-      && isStudentActiveForRange(activity, r.studentName, lessonNumber)
-      && isStudentActiveAtLesson(activity, r.studentName, lessonNumber)
+      && (isTransferRecord(r) || isStudentActiveAtLesson(activity, r.studentName, lessonNumber))
     ),
     [records, lessonNumber, activity]
   );
@@ -199,7 +200,7 @@ export function Leaderboard({
     // 如果是当前课次或自定义范围，按最后一次记录排序
     const latestByStudent = new Map<string, StudentRecord>();
     rangeRecords
-      .filter(r => r.totalScore > 0 && !isAbsentRecord(r))
+      .filter(r => isRecordedQuiz(r, configAtLesson(r.lessonNumber)))
       .forEach(r => {
         const existing = latestByStudent.get(r.studentName);
         if (!existing || r.lessonNumber > existing.lessonNumber) {
@@ -219,7 +220,7 @@ export function Leaderboard({
         awardRank: r.awardRank,
       };
     });
-  }, [rangeRecords, getNickname]);
+  }, [rangeRecords, getNickname, configAtLesson]);
 
   // 风云榜：只取前三档，最多 8 人；不固定人数。
   const fengyunEntries = useMemo(
@@ -239,7 +240,7 @@ export function Leaderboard({
   const progressStars: ProgressItem[] = useMemo(() => {
     const studentRecords = new Map<string, StudentRecord[]>();
     rangeRecords
-      .filter(r => r.totalScore > 0 && !isAbsentRecord(r))
+      .filter(r => isStudentActiveForRange(activity, r.studentName, rangeEnd) && isRecordedQuiz(r, configAtLesson(r.lessonNumber)))
       .forEach(r => {
         if (!studentRecords.has(r.studentName)) {
           studentRecords.set(r.studentName, []);
@@ -279,7 +280,7 @@ export function Leaderboard({
       .filter(item => item.lessonCount >= progressMinLessons)
       .sort((a, b) => b.improvement - a.improvement)
       .slice(0, 10);
-  }, [rangeRecords, getNickname, progressMinLessons]);
+  }, [rangeRecords, getNickname, progressMinLessons, activity, rangeEnd, configAtLesson]);
 
   // 课后任务排名：与班群公示同口径，数值分或正向定性状态均可入榜。
   const listeningRankings: RankingItem[] = useMemo(() => {

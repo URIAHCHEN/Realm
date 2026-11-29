@@ -1,5 +1,5 @@
 import type { StudentRecord, ClassStats, LessonConfig, OralRatingConfig } from '@/types';
-import { isAbsentRecord, isTransferIn, isTransferRecord, attendanceKind, isQuizAssessed } from '@/lib/attendance';
+import { isAbsentRecord, isTransferIn, isTransferRecord, attendanceKind, isQuizAssessed, isRecordedQuiz, transferDisplayLabel } from '@/lib/attendance';
 import { computeCategoryWeakPoints, formatCategoryWeakPoint, isQtStrong } from '@/lib/weakPoints';
 import { getLessonFullScore } from '@/lib/lessonFullScore';
 import { buildAdaptiveFeedback, completeQuizRate, quizItemsOf, type AdaptiveContext } from '@/lib/adaptiveFeedback';
@@ -645,8 +645,7 @@ export function generatePraise(
     all,
   );
   const eligibleCurrent = records.filter(r =>
-    isStudentActiveForRange(activity, r.studentName, lessonNumber)
-    && isStudentActiveAtLesson(activity, r.studentName, r.lessonNumber)
+    r.lessonNumber === lessonNumber && (isTransferRecord(r) || isStudentActiveAtLesson(activity, r.studentName, r.lessonNumber))
   );
   const byStudent = new Map<string, StudentRecord[]>();
   all
@@ -666,7 +665,7 @@ export function generatePraise(
     // 入门测风云榜（请假/缺勤学员不计入）
     // 默认表彰前三档；同分并列一并纳入；人数上限随 topN 配置变化。
     const scored = eligibleCurrent
-      .filter(r => r.totalScore > 0 && !isAbsentRecord(r))
+      .filter(r => isRecordedQuiz(r, lessonConfig))
       .sort((a, b) => b.correctRate - a.correctRate || b.totalScore - a.totalScore);
     const topN = Math.max(1, Math.min(20, opts?.entranceTopN ?? opts?.topN ?? 3));
     // 与榜单页一致：先按正确率比较，满分不同的课次不直接比原始分。
@@ -746,8 +745,8 @@ export function generatePraise(
       ? [...byStudent.entries()]
         .map(([name, recs]) => {
           const cur = recs.find(r => r.lessonNumber === lessonNumber);
-          if (!cur || isAbsentRecord(cur) || !(cur.totalScore > 0)) return null;
-          const prev = recs.filter(r => r.lessonNumber !== lessonNumber && !isAbsentRecord(r) && r.totalScore > 0);
+          if (!cur || !isRecordedQuiz(cur, lessonConfig)) return null;
+          const prev = recs.filter(r => r.lessonNumber !== lessonNumber && isQuizAssessed(r) && r.totalScore > 0);
           if (prev.length === 0) return null;
           const base = prev.reduce((a, b) => a + Number(b.totalScore), 0) / prev.length;
           return { name, nickname: getNickname(name), delta: Number(cur.totalScore) - base };
@@ -804,19 +803,21 @@ export function exportToCSV(
   let csv = headers.map(esc).join(',') + '\n';
   
   records.forEach(record => {
+    const assessed = isQuizAssessed(record, lessonConfig);
+    const recorded = isRecordedQuiz(record, lessonConfig);
     const row = [
       record.studentName,
       `第${record.lessonNumber}课`,
       record.seasons.join(''),
-      record.attendance,
+      isTransferRecord(record) ? transferDisplayLabel(record, lessonConfig) : record.attendance,
       record.classPerformance || '',
       record.homeworkStatus,
       record.listeningStatus === '具体分数' ? `${record.listeningScore}分` : record.listeningStatus,
-      ...lessonConfig.questionTypes.map(qt => record.scores[qt.id] || 0),
-      ...customFields.map(cf => { const v = (record.customValues || {})[cf.id]; return (v === '' || v == null) ? '' : v; }),
-      record.totalScore,
-      `${record.correctRate}%`,
-      `第${record.rank}名`
+      ...lessonConfig.questionTypes.map(qt => assessed || (qt.excludeFromTotal && !isAbsentRecord(record)) ? record.scores?.[qt.id] ?? '' : ''),
+      ...customFields.map(cf => cf.kind === 'number' && cf.includeInTotal && !assessed ? '' : record.customValues?.[cf.id] ?? ''),
+      recorded ? record.totalScore : '',
+      recorded ? `${record.correctRate}%` : '',
+      recorded && record.rank > 0 ? `第${record.rank}名` : ''
     ];
     csv += row.map(esc).join(',') + '\n';
   });

@@ -1,4 +1,4 @@
-import { attendanceKind, isTransferIn } from '@/lib/attendance';
+import { attendanceKind, isQuizAssessed, isTransferIn } from '@/lib/attendance';
 import { getLessonFullScore } from '@/lib/lessonFullScore';
 import { normalizeOralRating, type OralRatingConfig } from '@/lib/oralRating';
 import type { LessonConfig, StudentRecord } from '@/types';
@@ -95,9 +95,9 @@ export function buildClassMedianRates(
 ): Record<string, number> {
   const byLesson = new Map<number, number[]>();
   for (const record of records) {
-    const kind = attendanceKind(record.attendance);
-    if (kind === 'leave' || kind === 'absent') continue;
-    const rate = completeQuizRate(record, lessonConfigs?.[record.lessonNumber]);
+    const config = lessonConfigs?.[record.lessonNumber];
+    if (!isQuizAssessed(record, config)) continue;
+    const rate = completeQuizRate(record, config);
     if (rate === undefined) continue;
     byLesson.set(record.lessonNumber, [...(byLesson.get(record.lessonNumber) || []), rate]);
   }
@@ -125,7 +125,7 @@ function trendLine(record: StudentRecord, current: number | undefined, context: 
   if (currentMedian === undefined) return '';
   const earlier = context.history
     .filter(r => r.studentName === record.studentName && r.lessonNumber < record.lessonNumber)
-    .filter(r => !['leave', 'absent'].includes(attendanceKind(r.attendance)))
+    .filter(r => isQuizAssessed(r, context.lessonConfigs?.[r.lessonNumber]))
     .map(r => ({ lesson: r.lessonNumber, rate: completeQuizRate(r, context.lessonConfigs?.[r.lessonNumber]), median: medianOf(r.lessonNumber) }))
     .filter((x): x is { lesson: number; rate: number; median: number } => x.rate !== undefined && x.median !== undefined)
     .sort((a, b) => a.lesson - b.lesson)
@@ -156,10 +156,15 @@ export function buildAdaptiveFeedback(record: StudentRecord, config: LessonConfi
 
   const sections: string[] = [];
   const transferIn = isTransferIn(record, config);
+  const items = quizItemsOf(record, config);
+  const scored = items.flatMap(({ name, max, score }) =>
+    Number.isFinite(max) && max > 0 && score !== undefined && score <= max
+      ? [{ name, max, score, lost: Number((max - score).toFixed(8)), rate: score / max }] : [],
+  );
   const attendanceText = {
     onTime: '这节课准时到课。',
     late: '这节课到得晚了一点，下次咱们尽量提早几分钟。',
-    transfer: transferIn ? '孩子这节课调到我们班，小测也一起做了。' : '孩子这节课调课，本班没有小测成绩。',
+    transfer: transferIn ? (scored.length ? '孩子这节课调到我们班，小测也一起做了。' : '孩子这节课调到我们班，这次还没有小测分数。') : '孩子这节课调课，本班没有小测成绩。',
     unknown: '',
   }[attendance];
   if (attendanceText) sections.push(`【考勤】${attendanceText}`);
@@ -173,13 +178,8 @@ export function buildAdaptiveFeedback(record: StudentRecord, config: LessonConfi
   const performance = cleanFeedbackStatus(record.classPerformance);
   if (performance) sections.push(`【课堂表现】${performance}。`);
 
-  const items = quizItemsOf(record, config);
-  const scored = items.flatMap(({ name, max, score }) =>
-    Number.isFinite(max) && max > 0 && score !== undefined && score <= max
-      ? [{ name, max, score, lost: Number((max - score).toFixed(8)), rate: score / max }] : [],
-  );
   const fullScore = getLessonFullScore(config);
-  const weakest = [...scored].filter(q => q.lost > 0)
+  const weakest = (isQuizAssessed(record, config) ? scored : []).filter(q => q.lost > 0)
     .sort((a, b) => b.lost - a.lost || a.rate - b.rate);
   if ((attendance !== 'transfer' || transferIn) && scored.length > 0) {
     const complete = scored.length === items.length && Number.isFinite(fullScore) && fullScore > 0;
@@ -244,7 +244,7 @@ export function buildAdaptiveFeedback(record: StudentRecord, config: LessonConfi
 
   if (weakest[0] && (!unfinished || weakest[0].lost >= 2)) {
     sections.push(`【小建议】${practiceForQuestion(weakest[0].name)}`);
-  } else if (!weakest.length && scored.length === items.length && scored.length > 0 && !unfinished && !needsCheck) {
+  } else if (isQuizAssessed(record, config) && !weakest.length && scored.length === items.length && scored.length > 0 && !unfinished && !needsCheck) {
     sections.push('【小建议】有空可以挑一道做对的题，请孩子讲讲用了什么办法。能讲清楚，下次遇到相似题就有思路了。');
   }
   if (!sections.length) return `${intro}\n\n这节课暂时没有可以反馈的记录。有问题随时问我哦～`;

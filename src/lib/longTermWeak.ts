@@ -4,7 +4,7 @@
 // 口径：只统计非附加项题型、已录入的分数；按板块 Σ得分/Σ满分 算得分率；
 //   取「低于 75%」的板块（最多 2 个）；都不低于 75% 时再看最低的一项（<85% 才作为焦点）。
 import type { StudentRecord, LessonConfig } from '@/types';
-import { isAbsentRecord } from '@/lib/attendance';
+import { isRecordedQuiz } from '@/lib/attendance';
 import { categoryOf } from '@/lib/qtCategories';
 
 export function longTermWeakCategories(
@@ -17,9 +17,8 @@ export function longTermWeakCategories(
   if (!lessonConfigs) return [];
   const acc = new Map<string, { s: number; f: number }>();
   records.forEach(r => {
-    if (isAbsentRecord(r)) return;
     const cfg = lessonConfigs[r.lessonNumber];
-    if (!cfg) return;
+    if (!cfg || !isRecordedQuiz(r, cfg)) return;
     (cfg.questionTypes || []).forEach(qt => {
       if (qt.excludeFromTotal) return;
       const v = r.scores?.[qt.id];

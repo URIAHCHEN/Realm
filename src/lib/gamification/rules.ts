@@ -7,7 +7,8 @@
 
 import type { Class, StudentRecord } from '@/types';
 import { getLessonFullScore } from '@/lib/lessonFullScore';
-import { attendanceKind, isAbsentRecord } from '@/lib/attendance';
+import { attendanceKind, isAbsentRecord, isRecordedQuiz, isTransferRecord } from '@/lib/attendance';
+import { createStudentActivityContext, isStudentActiveAtLesson } from '@/lib/studentEligibility';
 import {
   DEFAULT_PET_SETTINGS,
   PET_BADGES,
@@ -128,8 +129,9 @@ export function autoEventsForRecord(
   }
 
   // 满分额外 +10（以课次真实满分为分母，避免硬编码）
-  const full = getLessonFullScore(cls.lessonConfigs?.[String(record.lessonNumber)]);
-  if (full > 0 && Number(record.totalScore) >= full) {
+  const config = cls.lessonConfigs?.[record.lessonNumber] ?? cls.lessonConfigs?.[record.lessonNumber - 1];
+  const full = getLessonFullScore(config);
+  if (full > 0 && isRecordedQuiz(record, config) && Number(record.totalScore) >= full) {
     events.push({
       ...base,
       id: `${record.id}:full`,
@@ -153,9 +155,10 @@ export function autoBadgesFor(
   studentName: string,
   owned: string[],
 ): string[] {
-  const mine = records
-    .filter(r => r.studentName === studentName && !isAbsentRecord(r))
+  const history = records
+    .filter(r => r.studentName === studentName)
     .sort((a, b) => a.lessonNumber - b.lessonNumber);
+  const mine = history.filter(row => !isAbsentRecord(row));
   const next = new Set(owned);
 
   const positivePerformances = mine.filter(r => {
@@ -180,7 +183,10 @@ export function autoBadgesFor(
 
   // 连续 3 课次全勤
   let attendStreak = 0;
-  for (const r of mine) {
+  let priorLesson = 0;
+  for (const r of history) {
+    if (r.lessonNumber !== priorLesson + 1) attendStreak = 0;
+    priorLesson = r.lessonNumber;
     if (attendanceKind(r.attendance) === 'onTime') {
       attendStreak++;
       if (attendStreak >= 3) { next.add('order'); break; }
@@ -219,7 +225,12 @@ export function settleClassPets(
   const known = new Set(existing.map(e => e.id));
   const added: PetEvent[] = [];
 
-  for (const record of cls.records ?? []) {
+  const activity = createStudentActivityContext(cls.students, cls.studentJoinLesson, cls.studentLeaveLesson, cls.records);
+  const eligible = cls.records.filter(record => {
+    if (!isStudentActiveAtLesson(activity, record.studentName, record.lessonNumber)) return false;
+    return !isTransferRecord(record) || activity.roster.has(record.studentName) || activity.leaveLesson[record.studentName] != null;
+  });
+  for (const record of eligible) {
     if (!includeRecordByScope(record, settings)) continue;
     for (const event of autoEventsForRecord(record, cls, settings, nowISO)) {
       if (!known.has(event.id)) {
@@ -237,7 +248,7 @@ export function settleClassPets(
     if (!old) continue; // 未领养的不计算
     const exp = applyExpPolicy(expOfEvents(events, studentName), settings);
     const level = levelOf(exp, settings.levelTable);
-    const badges = autoBadgesFor(cls.records ?? [], events, studentName, old.badges ?? []);
+    const badges = autoBadgesFor(eligible, events, studentName, old.badges ?? []);
     pets[studentName] = { ...old, exp, level, badges };
   }
 

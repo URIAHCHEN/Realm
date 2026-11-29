@@ -1,3 +1,5 @@
+import { isTransferRecord } from '@/lib/attendance';
+import { hasLessonEntry } from '@/lib/classRoster';
 import type { StudentRecord } from '@/types';
 
 export interface StudentActivityContext {
@@ -19,6 +21,7 @@ export function createStudentActivityContext(
 ): StudentActivityContext {
   const lastLesson = new Map<string, number>();
   records.forEach(record => {
+    if (!hasLessonEntry(record) || isTransferRecord(record)) return;
     const current = lastLesson.get(record.studentName);
     if (current == null || record.lessonNumber > current) {
       lastLesson.set(record.studentName, record.lessonNumber);
@@ -49,7 +52,7 @@ export function isStudentActiveForRange(
   const last = context.lastLesson.get(studentName);
   const inferredLeave = context.roster.has(studentName)
     ? Number.POSITIVE_INFINITY
-    : (last == null ? Number.POSITIVE_INFINITY : last + 1);
+    : (last == null ? 0 : last + 1);
   const leftAt = explicitLeave ?? inferredLeave;
   return rangeEnd < leftAt;
 }
@@ -67,7 +70,7 @@ export function isStudentActiveAtLesson(
   const last = context.lastLesson.get(studentName);
   const inferredLeave = context.roster.has(studentName)
     ? Number.POSITIVE_INFINITY
-    : (last == null ? Number.POSITIVE_INFINITY : last + 1);
+    : (last == null ? 0 : last + 1);
   const leftAt = explicitLeave ?? inferredLeave;
   return lessonNumber < leftAt;
 }

@@ -1,4 +1,6 @@
-import type { AppConfig, Class, SchoolScore } from '@/types';
+import type { AppConfig, Class, SchoolScore, StudentRecord } from '@/types';
+import { isAbsentRecord, isQuizAssessed, isRecordedQuiz, isTransferRecord, transferDisplayLabel, type QuizConfig } from '@/lib/attendance';
+import { enrolledStudents } from '@/lib/classRoster';
 import type * as XLSXTypes from 'xlsx';
 
 // xlsx 体积较大（约 424KB），仅在用户实际导出 Excel 时才需要。
@@ -39,7 +41,8 @@ export async function exportToExcel(data: ExportData, _className: string): Promi
   };
 
   Object.values(classes).forEach(cls => {
-    const studentsData = cls.students.map((student, index) => ({
+    const configAt = (lesson: number) => cls.lessonConfigs?.[lesson] ?? cls.lessonConfigs?.[lesson - 1];
+    const studentsData = enrolledStudents(cls, undefined, configAt).map((student, index) => ({
       '序号': index + 1,
       '学生姓名': student,
       '昵称': nicknames[cls.id]?.[student] || student,
@@ -54,7 +57,7 @@ export async function exportToExcel(data: ExportData, _className: string): Promi
 
     allLessons.forEach(lessonNum => {
       const lessonRecords = cls.records.filter(r => r.lessonNumber === lessonNum);
-      const lessonConfig = cls.lessonConfigs[lessonNum.toString()];
+      const lessonConfig = configAt(lessonNum);
 
       if (lessonRecords.length === 0) return;
 
@@ -68,27 +71,13 @@ export async function exportToExcel(data: ExportData, _className: string): Promi
           '昵称': nicknames[cls.id]?.[record.studentName] || record.studentName,
           '课次': `第${record.lessonNumber}课`,
           '学习轨迹': record.seasons.join(''),
-          '考勤': record.attendance,
+          '考勤': isTransferRecord(record) ? transferDisplayLabel(record, lessonConfig) : record.attendance,
           '课堂表现': record.classPerformance || '',
           '书面作业': record.homeworkStatus,
           '课后任务': record.listeningStatus === '具体分数' ? `${record.listeningScore}分` : record.listeningStatus,
         };
 
-        // 添加各题型分数
-        questionTypes.forEach(qt => {
-          row[qt.name] = record.scores[qt.id] || 0;
-        });
-        // 添加自定义列
-        customFields.forEach(cf => {
-          const v = (record.customValues || {})[cf.id];
-          row[cf.name] = (v === '' || v == null) ? '' : v;
-        });
-
-        row['总分'] = record.totalScore;
-        row['正确率'] = `${record.correctRate}%`;
-        row['排名'] = record.rank ? `第${record.rank}名` : '';
-
-        return row;
+        return { ...row, ...gradeCells(record, { questionTypes, customFields }) };
       });
 
       const recordsSheet = XLSX.utils.json_to_sheet(recordsData);
@@ -155,31 +144,18 @@ export async function exportLessonToExcel(
 export async function exportClassRosterToExcel(args: {
   className: string;
   lessonNumber: number;
+  enrolledStudents: string[];
   students: string[];
-  records: Array<{
-    studentName: string;
-    seasons?: string[];
-    attendance?: string;
-    classPerformance?: string;
-    homeworkStatus?: string;
-    listeningStatus?: string;
-    listeningScore?: number;
-    scores?: Record<string, number>;
-    customValues?: Record<string, string | number>;
-    totalScore?: number;
-    correctRate?: number;
-    rank?: number;
-  }>;
+  records: StudentRecord[];
   nicknames: Record<string, string>;
-  questionTypes: Array<{ id: string; name: string }>;
-  customFields?: Array<{ id: string; name: string }>;
+  config: QuizConfig;
 }): Promise<XLSXTypes.WorkBook> {
   const XLSX = await loadXLSX();
-  const { lessonNumber, students, records, nicknames, questionTypes, customFields = [] } = args;
+  const { lessonNumber, students, records, nicknames, config } = args;
   const workbook = XLSX.utils.book_new();
 
   // Sheet 1：班级学员名单
-  const roster = students.map((name, i) => ({
+  const roster = args.enrolledStudents.map((name, i) => ({
     '序号': i + 1,
     '学生姓名': name,
     '昵称': nicknames[name] || name
@@ -197,24 +173,33 @@ export async function exportClassRosterToExcel(args: {
     };
     if (r) {
       row['学习轨迹'] = (r.seasons || []).join('');
-      row['考勤'] = r.attendance || '';
+      row['考勤'] = isTransferRecord(r) ? transferDisplayLabel(r, config) : r.attendance || '';
       row['课堂表现'] = r.classPerformance || '';
       row['书面作业'] = r.homeworkStatus || '';
       row['课后任务'] = r.listeningStatus === '具体分数' ? `${r.listeningScore ?? 0}分` : (r.listeningStatus || '');
-      questionTypes.forEach(qt => {
-        row[qt.name] = (r.scores || {})[qt.id] ?? 0;
-      });
-      customFields.forEach(cf => {
-        const v = (r.customValues || {})[cf.id];
-        row[cf.name] = (v === '' || v == null) ? '' : v;
-      });
-      row['总分'] = r.totalScore ?? 0;
-      row['正确率'] = `${r.correctRate ?? 0}%`;
-      row['排名'] = r.rank ? `第${r.rank}名` : '';
+      Object.assign(row, gradeCells(r, config));
     }
     return row;
   });
   XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(rows), `第${lessonNumber}课学情`);
 
   return workbook;
+}
+
+function gradeCells(record: StudentRecord, config: QuizConfig): Record<string, string | number> {
+  const assessed = isQuizAssessed(record, config);
+  const recorded = isRecordedQuiz(record, config);
+  const cells: Record<string, string | number> = {};
+  for (const question of config.questionTypes) {
+    cells[question.name] = assessed || (question.excludeFromTotal && !isAbsentRecord(record))
+      ? record.scores?.[question.id] ?? '' : '';
+  }
+  for (const field of config.customFields || []) {
+    cells[field.name] = field.kind === 'number' && field.includeInTotal && !assessed
+      ? '' : record.customValues?.[field.id] ?? '';
+  }
+  cells['总分'] = recorded ? record.totalScore : '';
+  cells['正确率'] = recorded ? `${record.correctRate}%` : '';
+  cells['排名'] = recorded && record.rank > 0 ? `第${record.rank}名` : '';
+  return cells;
 }

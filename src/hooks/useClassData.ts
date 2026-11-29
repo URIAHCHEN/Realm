@@ -10,9 +10,10 @@ import type {
   ClassStats,
 } from '@/types';
 import { buildPublicityHTML } from '@/lib/publicityExport';
-import { hasLessonQuizInput, isAbsentRecord, isRecordedQuiz, attendanceKind } from '@/lib/attendance';
+import { isAbsentRecord, isRecordedQuiz, isTransferRecord, attendanceKind, transferDirection } from '@/lib/attendance';
 import { getLessonFullScore } from '@/lib/lessonFullScore';
 import { migrateLegacyOption } from '@/lib/optionMatch';
+import { applyRosterChanges, enrolledStudents, planStudentTransfer, rosterForLesson, type RosterChange } from '@/lib/classRoster';
 import { classSnapshotOfLesson } from '@/lib/lessonStats';
 import {
   SLOT, readTemplateStore, writeTemplateStore, stampTemplate, mergeTemplateStores,
@@ -191,7 +192,7 @@ function computeTotals(
     return { totalScore: 0, correctRate: 0 };
   }
   // 调课分两种（2026-10-16 用户口径）：有小测数据＝调入 → 正常计算参与统计；无数据＝调出 → 清零
-  if (kind === 'transfer' && !hasLessonQuizInput(scores, customValues, lessonConfig)) {
+  if (transferDirection({ attendance: attendance ?? '', scores, customValues }, lessonConfig) === 'out') {
     return { totalScore: 0, correctRate: 0 };
   }
   const total =
@@ -768,17 +769,18 @@ export function useClassData() {
   const addStudentToClass = useCallback((classId: string, studentName: string, joinLesson?: number) => {
     setClasses(prev => {
       const classData = prev[classId];
-      if (!classData || classData.students.includes(studentName)) return prev;
+      if (!classData || enrolledStudents(classData, undefined, lesson => resolveLessonConfigPure(classData, lesson, appConfig)).includes(studentName)) return prev;
       const joinMap = { ...(classData.studentJoinLesson || {}) };
       const leaveMap = { ...(classData.studentLeaveLesson || {}) };
-      if (joinLesson != null && joinMap[studentName] == null) joinMap[studentName] = joinLesson;
+      if (joinLesson != null) joinMap[studentName] = joinLesson;
       delete leaveMap[studentName];
 
       return {
         ...prev,
         [classId]: {
           ...classData,
-          students: [...classData.students, studentName],
+          students: Array.from(new Set([...classData.students, studentName])),
+          studentConfirmedEnrollment: { ...classData.studentConfirmedEnrollment, [studentName]: true },
           studentJoinLesson: joinMap,
           studentLeaveLesson: leaveMap,
         }
@@ -787,9 +789,9 @@ export function useClassData() {
     // 设置默认昵称
     setNicknames(prev => ({
       ...prev,
-      [classId]: { ...prev[classId], [studentName]: studentName }
+      [classId]: { ...prev[classId], [studentName]: prev[classId]?.[studentName] || studentName }
     }));
-  }, []);
+  }, [appConfig]);
 
   // 批量添加学生
   const addStudents = useCallback((classId: string, studentNames: string[], joinLesson?: number) => {
@@ -797,22 +799,24 @@ export function useClassData() {
       const classData = prev[classId];
       // 防御：班级不存在时忽略，避免 undefined.students 崩溃
       if (!classData) return prev;
-      const known = new Set(classData.students);
-      const newStudents = studentNames.filter(name => name && !known.has(name));
+      const known = new Set(enrolledStudents(classData, undefined, lesson => resolveLessonConfigPure(classData, lesson, appConfig)));
+      const newStudents = Array.from(new Set(studentNames.filter(name => name && !known.has(name))));
+      if (!newStudents.length) return prev;
 
       // 记录新学员的加入课次：后续判断"该课次不该有 TA"完全依赖这个值，
       // 不再靠"最早记录"反推（新学员可能还没有任何记录）
       const joinMap = { ...(classData.studentJoinLesson || {}) };
       const leaveMap = { ...(classData.studentLeaveLesson || {}) };
       if (joinLesson != null) newStudents.forEach(n => {
-        if (joinMap[n] == null) joinMap[n] = joinLesson;
+        joinMap[n] = joinLesson;
       });
       newStudents.forEach(n => { delete leaveMap[n]; });
       return {
         ...prev,
         [classId]: {
           ...classData,
-          students: [...classData.students, ...newStudents],
+          students: Array.from(new Set([...classData.students, ...newStudents])),
+          studentConfirmedEnrollment: { ...classData.studentConfirmedEnrollment, ...Object.fromEntries(newStudents.map(name => [name, true])) },
           studentJoinLesson: joinMap,
           studentLeaveLesson: leaveMap,
         }
@@ -825,50 +829,33 @@ export function useClassData() {
     });
     setNicknames(prev => ({
       ...prev,
-      [classId]: { ...prev[classId], ...newNicknames }
+      [classId]: { ...newNicknames, ...prev[classId] }
     }));
-  }, []);
+  }, [appConfig]);
 
-  // 从班级移除学生（连带删除其记录），并重排受影响课次名次
-  /**
-   * 从「本课次起」移除学员（离班处理）。
-   *
-   * 与 removeStudentFromClass（整人删除、含历史）的区别：
-   *   · 只删除 lessonNumber >= fromLesson 的记录 → 之前课次的历史与统计保持不变
-   *   · 同时把 TA 从班级名单移除 → 之后「继承上一课」不会再为 TA 生成新记录
-   *     （继承逻辑只对名单内学员生效，这是"删除能从后续课次生效"的关键）
-   *
-   * 典型场景：学员只在第 1 课有出勤，第 2 课起导入的表里已经没有 TA ——
-   * 用本操作把 TA 从第 2 课起移除，而不是继续为 TA 保留/新建空记录。
-   */
-  const removeStudentFromLessonOnward = useCallback((classId: string, studentName: string, fromLesson: number): number => {
-    let removed = 0;
+  const removeStudentsFromLessonOnward = useCallback((classId: string, names: string[], fromLesson: number) => {
     setClasses(prev => {
       const cls = prev[classId];
       if (!cls) return prev;
-      const targets = cls.records.filter(r => r.studentName === studentName && r.lessonNumber >= fromLesson);
-      const inRoster = cls.students.includes(studentName);
-      // 修复（2026-10-11）：原先 targets 为空就直接 return，导致「本课次起没有记录的离班学员」
-      // 点「从本课次起移除」完全无效（这类学员恰恰是离班提醒里最该被移除的）。
-      // 现在：没有记录可删时，也必须把学员移出名单。
-      if (targets.length === 0 && !inRoster) return prev;
-      removed = targets.length;
-      const affected = new Set(targets.map(r => r.lessonNumber));
-      let records = cls.records.filter(r => !(r.studentName === studentName && r.lessonNumber >= fromLesson));
-      affected.forEach(l => { records = rerankLesson(records, l, resolveLessonConfigPure(cls, l, appConfig)); });
-      const leaveMap = { ...(cls.studentLeaveLesson || {}) };
-      leaveMap[studentName] = fromLesson;
+      const config = (lesson: number) => resolveLessonConfigPure(cls, lesson, appConfig);
+      const candidates = new Set(rosterForLesson(cls, fromLesson, config).eligibleForLeaving);
+      const removing = new Set(names.filter(name => candidates.has(name)));
+      if (!removing.size) return prev;
+      const affected = new Set<number>();
+      let records = cls.records.filter(row => {
+        if (!removing.has(row.studentName) || row.lessonNumber < fromLesson || isTransferRecord(row)) return true;
+        affected.add(row.lessonNumber);
+        return false;
+      });
+      affected.forEach(lesson => { records = rerankLesson(records, lesson, config(lesson)); });
+      const leave = { ...cls.studentLeaveLesson };
+      removing.forEach(name => { leave[name] = fromLesson; });
       return {
-        ...prev,
-        [classId]: {
-          ...cls,
-          students: cls.students.filter(x => x !== studentName),
-          records,
-          studentLeaveLesson: leaveMap,
+        ...prev, [classId]: {
+          ...cls, records, students: cls.students.filter(name => !removing.has(name)), studentLeaveLesson: leave,
         },
       };
     });
-    return removed;
   }, [appConfig]);
 
   const removeStudentFromClass = useCallback((classId: string, studentName: string) => {
@@ -882,6 +869,8 @@ export function useClassData() {
       const leaveMap = { ...(cls.studentLeaveLesson || {}) };
       delete joinMap[studentName];
       delete leaveMap[studentName];
+      const confirmed = { ...cls.studentConfirmedEnrollment };
+      delete confirmed[studentName];
       return {
         ...prev,
         [classId]: {
@@ -890,44 +879,21 @@ export function useClassData() {
           records,
           studentJoinLesson: joinMap,
           studentLeaveLesson: leaveMap,
+          studentConfirmedEnrollment: confirmed,
         }
       };
     });
   }, [appConfig]);
 
-  // 转班：只移动名单，不动任何学情记录。
-  // 转出班：移出名单、保留历史记录（历史课次统计不受影响）；转入班：仅加入名单，学情从零开始。
   const transferStudent = useCallback((studentName: string, fromClassId: string, toClassId: string | null) => {
-    setClasses(prev => {
-      const from = prev[fromClassId];
-      if (!from) return prev;
-      const next = { ...prev };
-      const fromLeave = { ...(from.studentLeaveLesson || {}) };
-      fromLeave[studentName] = currentLessonNumber;
-      next[fromClassId] = {
-        ...from,
-        students: from.students.filter(s => s !== studentName),
-        studentLeaveLesson: fromLeave,
-      };
-      if (toClassId && next[toClassId] && !next[toClassId].students.includes(studentName)) {
-        const to = next[toClassId];
-        // 修复（2026-10-11 审查）：转入班必须记 joinLesson = 当前课次。
-        // 否则 rosterForLesson 的 joinMap[name] 为空、firstLessonByStudent 也还没有 TA，
-        // 转入生会在转入班的所有历史课次里被当成"本课次没有记录"的疑似离班学员（离班提醒误报）。
-        const joinMap = { ...(to.studentJoinLesson || {}) };
-        const leaveMap = { ...(to.studentLeaveLesson || {}) };
-        if (joinMap[studentName] == null) joinMap[studentName] = currentLessonNumber;
-        delete leaveMap[studentName];
-        next[toClassId] = {
-          ...to,
-          students: [...to.students, studentName],
-          studentJoinLesson: joinMap,
-          studentLeaveLesson: leaveMap,
-        };
-      }
-      return next;
-    });
-  }, [currentLessonNumber]);
+    const changes = planStudentTransfer(classes, studentName, fromClassId, toClassId, (cls, lesson) => resolveLessonConfigPure(cls, lesson, appConfig));
+    if (changes.length > 0) setClasses(prev => applyRosterChanges(prev, studentName, changes));
+    return changes;
+  }, [classes, appConfig]);
+
+  const undoStudentTransfer = useCallback((studentName: string, changes: RosterChange[]) => {
+    setClasses(prev => applyRosterChanges(prev, studentName, changes, true));
+  }, []);
 
   // 将学员恢复到某班级名单（转班撤销 / 已转出学员归队）；不涉及记录
   const restoreStudentToClass = useCallback((studentName: string, classId: string) => {
@@ -938,28 +904,7 @@ export function useClassData() {
       delete leaveMap[studentName];
       return {
         ...prev,
-        [classId]: { ...cls, students: [...cls.students, studentName], studentLeaveLesson: leaveMap },
-      };
-    });
-  }, []);
-
-  // 仅从名单移除学员（保留记录）——用于转班撤销时回退目标班名单
-  const removeStudentFromRoster = useCallback((classId: string, studentName: string) => {
-    setClasses(prev => {
-      const cls = prev[classId];
-      if (!cls) return prev;
-      const joinMap = { ...(cls.studentJoinLesson || {}) };
-      const leaveMap = { ...(cls.studentLeaveLesson || {}) };
-      delete joinMap[studentName];
-      delete leaveMap[studentName];
-      return {
-        ...prev,
-        [classId]: {
-          ...cls,
-          students: cls.students.filter(s => s !== studentName),
-          studentJoinLesson: joinMap,
-          studentLeaveLesson: leaveMap,
-        },
+        [classId]: { ...cls, students: [...cls.students, studentName], studentLeaveLesson: leaveMap, studentConfirmedEnrollment: { ...cls.studentConfirmedEnrollment, [studentName]: true } },
       };
     });
   }, []);
@@ -1315,7 +1260,7 @@ export function useClassData() {
       .sort((a, b) => b - a)[0];
     if (prevLesson == null) return null;
     // 仅给当前名单内的学员继承；已转出的学员不生成新课次记录（避免重新进入统计）
-    const roster = new Set(classData.students);
+    const roster = new Set(rosterForLesson(classData, newLessonNumber, lesson => resolveLessonConfigPure(classData, lesson, appConfig)).enrolled);
     const sources = classData.records.filter(r => r.lessonNumber === prevLesson && (r.seasons?.length ?? 0) > 0 && roster.has(r.studentName));
     if (sources.length === 0) return null;
 
@@ -1323,7 +1268,8 @@ export function useClassData() {
       const cd = prev[classId];
       if (!cd) return prev;
       const newRecords = [...cd.records];
-      sources.forEach(src => {
+      const active = new Set(rosterForLesson(cd, newLessonNumber, lesson => resolveLessonConfigPure(cd, lesson, appConfig)).enrolled);
+      sources.filter(row => active.has(row.studentName)).forEach(src => {
         const idx = newRecords.findIndex(r => r.studentName === src.studentName && r.lessonNumber === newLessonNumber);
         if (idx >= 0) {
           if (!(newRecords[idx].seasons?.length)) newRecords[idx] = { ...newRecords[idx], seasons: [...src.seasons] };
@@ -1355,7 +1301,7 @@ export function useClassData() {
       return { ...prev, [classId]: { ...cd, records: newRecords } };
     });
     return { fromLesson: prevLesson, count: sources.length };
-  }, [classes]);
+  }, [classes, appConfig]);
 
   // 恢复被删除的单条记录（保留原 id，用于删除撤销）
   const restoreRecord = useCallback((classId: string, record: StudentRecord) => {
@@ -1616,8 +1562,7 @@ export function useClassData() {
     if (!classData) return '';
 
     const lessonConfig = getLessonConfig(classId, lessonNumber);
-    // 公示只列当前名单内学员：已转出者不上海报、不计入海报平均
-    const roster = new Set(classData.students);
+    const roster = new Set(rosterForLesson(classData, lessonNumber, lesson => getLessonConfig(classId, lesson)).students);
     const records = classData.records.filter(r => r.lessonNumber === lessonNumber && roster.has(r.studentName));
     const getNick = (name: string) => nicknames[classId]?.[name] || name;
 
@@ -1651,10 +1596,10 @@ export function useClassData() {
     addStudentToClass,
     addStudents,
     removeStudentFromClass,
-    removeStudentFromLessonOnward,
+    removeStudentsFromLessonOnward,
     transferStudent,
     restoreStudentToClass,
-    removeStudentFromRoster,
+    undoStudentTransfer,
     saveLessonConfig,
     saveRecord,
     syncQuestionFullScores,

@@ -6,13 +6,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Checkbox } from '@/components/ui/checkbox';
 import {Trash2, UserPlus, UserMinus, Download, AlertTriangle, Check, Plus, Camera, Settings2, X, BarChart3, Eraser, Copy } from 'lucide-react';
 import { useDisplaySettings } from '@/hooks/useDisplaySettings';
 import { isColumnVisible } from '@/lib/displaySettings';
 import { computeCategoryWeakPoints, isQtWeak, isQtStrong } from '@/lib/weakPoints';
-import { isAbsentRecord, isRecordedQuiz, isTransferIn, isTransferRecord, transferDisplayLabel } from '@/lib/attendance';
+import { isAbsentRecord, isRecordedQuiz, isTransferIn, isTransferRecord, isQuizAssessed, transferDisplayLabel, TRANSFER_IN_LABEL, TRANSFER_OUT_LABEL } from '@/lib/attendance';
 import { getLessonFullScore } from '@/lib/lessonFullScore';
 import { DEFAULT_CLASS_PERFORMANCE_OPTIONS, DEFAULT_ATTENDANCE_OPTIONS, DEFAULT_HOMEWORK_OPTIONS, DEFAULT_LISTENING_OPTIONS } from '@/hooks/useClassData';
 import { resolveOptionForDisplay } from '@/lib/optionMatch';
@@ -21,8 +21,14 @@ import { buildOralRatings, oralKey, oralToneClass, explainRating } from '@/lib/o
 import { toast } from 'sonner';
 import type { StudentRecord, LessonConfig, SeasonType, QuestionType, ClassStats, OralRatingConfig } from '@/types';
 
+interface TransferCandidate { name: string; lessons: number[]; sourceIds: string[] }
+
 interface StudentTableProps {
   classId?: string;
+  lessonRoster: { enrolled: string[]; eligibleForLeaving: string[]; missing: string[]; hasEntries: boolean };
+  transferCandidates: TransferCandidate[];
+  onReviewTransfer: (candidate: TransferCandidate) => void;
+  onAddTransferIn: (name: string) => void;
   students: string[];
   records: StudentRecord[];
   lessonConfig: LessonConfig;
@@ -99,8 +105,8 @@ function optionCellStyle(hex: string | undefined): CSSProperties | undefined {
 }
 
 /** 成绩输入：自持文本以允许输入小数；提交为 number（支持 8.5 这类分值） */
-function ScoreInput({ value, max, onCommit, className, placeholder, label }: {
-  value?: number; label?: string; max?: number; onCommit: (n: number) => void; className?: string; placeholder?: string;
+function ScoreInput({ value, max, onCommit, className, placeholder, label, disabled }: {
+  value?: number; label?: string; max?: number; disabled?: boolean; onCommit: (n: number) => void; className?: string; placeholder?: string;
 }) {
   const [text, setText] = useState(() => (value !== undefined ? String(value) : ''));
   const [focused, setFocused] = useState(false);
@@ -166,6 +172,7 @@ function ScoreInput({ value, max, onCommit, className, placeholder, label }: {
       onFocus={() => { setText(value !== undefined ? String(value) : ''); setFocused(true); }}
       onChange={handleChange} onBlur={handleBlur}
       className={className}
+      disabled={disabled}
     />
   );
 }
@@ -212,6 +219,7 @@ function NoteInput({ value, onCommit, placeholder, className }: {
 
 export function StudentTable({
   classId, students, records, lessonConfig, lessonNumber, getNickname, calculateClassStats, oralRating,
+  lessonRoster, transferCandidates, onReviewTransfer, onAddTransferIn,
   onUpdateRecord, onCreateRecord, onDeleteRecord, onDeleteStudentRecords, onAddStudent, onRemoveStudent,
   onExportData, onExportExcel, onDeleteLessonRecords, onClearRecord, getPublicityHTML, onViewStudentAnalysis, onCopyStudentFeedback, lessonBar, qtCategoryOverrides,
   onRemoveStudentsFromLesson,
@@ -301,6 +309,7 @@ export function StudentTable({
   const handleApplyBulk = () => {
     if (!someSelected) return;
     const list = students.filter(s => selectedStudents.has(s));
+    let applied = list.length;
     if (bulkField === 'attendance' || bulkField === 'homework' || bulkField === 'listeningStatus') {
       const field = bulkField === 'attendance' ? 'attendance' : bulkField === 'homework' ? 'homeworkStatus' : 'listeningStatus';
       list.forEach(s => setFieldFor(s, { [field]: bulkValue } as Partial<StudentRecord>));
@@ -317,13 +326,19 @@ export function StudentTable({
       const cap = qt?.fullScore;
       // 与单格输入一致：钳制到 [0, 题型满分]，避免负数/超满分混入统计
       const val = Math.round(Math.max(0, cap != null ? Math.min(cap, raw) : raw) * 100) / 100;
-      list.forEach(s => {
+      const targets = list.filter(name => {
+        const record = getStudentRecord(name);
+        return !record || (!isAbsentRecord(record) && (qt?.excludeFromTotal || isQuizAssessed(record, lessonConfig)));
+      });
+      applied = targets.length;
+      targets.forEach(s => {
         const record = getStudentRecord(s);
         const newScores = { ...(record?.scores || {}), [bulkQtId]: val };
         setFieldFor(s, { scores: newScores });
       });
     }
-    toast.success(`已批量更新 ${list.length} 名学员`);
+    if (!applied) toast.info('所选学员本课没有可登记的该项分数');
+    else toast.success(`已批量更新 ${applied} 名学员${applied < list.length ? `，跳过 ${list.length - applied} 名` : ''}`);
   };
 
   // 性能：stats 与学号->记录映射用 useMemo 缓存，避免每次渲染（含批量选择、
@@ -444,10 +459,10 @@ export function StudentTable({
   };
 
   // 四组下拉选项（配置为空时回退默认集，避免空下拉）
-  const attendanceOpts = useMemo(
-    () => (lessonConfig.attendanceOptions?.length ? lessonConfig.attendanceOptions : DEFAULT_ATTENDANCE_OPTIONS),
-    [lessonConfig.attendanceOptions]
-  );
+  const attendanceOpts = useMemo(() => {
+    const configured = lessonConfig.attendanceOptions?.length ? lessonConfig.attendanceOptions : DEFAULT_ATTENDANCE_OPTIONS;
+    return [...new Set([...configured.filter(option => !/调入|调出/.test(option)), TRANSFER_IN_LABEL, TRANSFER_OUT_LABEL])];
+  }, [lessonConfig.attendanceOptions]);
   const classPerfOpts = useMemo(
     () => (lessonConfig.classPerformanceOptions?.length ? lessonConfig.classPerformanceOptions : DEFAULT_CLASS_PERFORMANCE_OPTIONS),
     [lessonConfig.classPerformanceOptions]
@@ -514,9 +529,10 @@ export function StudentTable({
     if (record) onDeleteRecord(record.id);
   };
 
-  const handleAddStudent = () => {
+  const handleAddStudent = (temporary = false) => {
     if (newStudentName.trim()) {
-      onAddStudent(newStudentName.trim());
+      if (temporary) onAddTransferIn(newStudentName.trim());
+      else onAddStudent(newStudentName.trim());
       setNewStudentName('');
       setShowAddDialog(false);
     }
@@ -558,11 +574,8 @@ export function StudentTable({
   // 统计口径：请假/缺勤学员一律不计入班级整体正确率（与平均分口径一致）
   // 只按"是否请假/缺勤"排除：出勤学员的真实 0 分要计入班级正确率，
   // 否则与同表班均口径不一致（0 分进了班均却没进正确率 → 正确率虚高）
-  /** 名单内、但本课次没有记录的学员（疑似离班；也可能是尚未录入） */
-  const missingNames = useMemo(() => {
-    const lessonNames = new Set(lessonRecords.map(r => r.studentName));
-    return students.filter(n => !lessonNames.has(n));
-  }, [students, lessonRecords]);
+  const missingNames = lessonRoster.missing;
+  const namesForLeaving = lessonRoster.eligibleForLeaving.filter(name => selectedStudents.has(name));
   const noticeKey = `missingRecordsNotice:${classId ?? 'none'}:${lessonNumber}`;
   const [noticeDismissed, setNoticeDismissed] = useState(() => {
     try { return sessionStorage.getItem(noticeKey) === '1'; } catch { return false; }
@@ -625,6 +638,24 @@ export function StudentTable({
         {lessonBar && <div className="mt-3">{lessonBar}</div>}
       </CardHeader>
       <CardContent>
+      {transferCandidates.length > 0 && (
+        <section aria-label="多次调入核对" className="mb-3 rounded-xl border border-[rgb(var(--brand-rgb)/0.22)] bg-[rgb(var(--brand-rgb)/0.05)] px-4 py-3">
+          <p className="text-sm font-semibold">多次调入，是否需要转班？</p>
+          <ul className="mt-2 max-h-48 space-y-2 overflow-auto">
+            {transferCandidates.map(candidate => (
+              <li key={candidate.name} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span>{getNickname(candidate.name)} · 调入 {candidate.lessons.length} 次
+                  <span className="ml-2 text-xs text-muted-foreground">第 {candidate.lessons.join('、')} 课</span>
+                </span>
+                {candidate.sourceIds.length ? (
+                  <Button size="sm" variant="outline" onClick={() => onReviewTransfer(candidate)}
+                    aria-label={`核对 ${getNickname(candidate.name)} 的转班`}>核对转班</Button>
+                ) : <span className="text-xs text-muted-foreground">未匹配到原班，仍按临时调入记录</span>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
         {students.length === 0 ? (
           <div className="empty-general">
             <span className="empty-ico"><UserPlus className="w-6 h-6" /></span>
@@ -713,13 +744,13 @@ export function StudentTable({
                   size="sm"
                   variant="outline"
                   className="h-8 gap-1.5 border-rose-200 text-rose-700 hover:bg-rose-50"
-                  disabled={selectedStudents.size === 0}
-                  title="删除所选学员在本课次及之后的所有记录，并从班级名单移除（之前课次的历史保留）"
+                  disabled={namesForLeaving.length === 0}
+                  title="移除选中的在读学员，保留过往历史及调课记录"
                   onClick={() => {
-                    const names = [...selectedStudents];
+                    const names = namesForLeaving;
                     const msg = '将从「第 ' + lessonNumber + ' 课」起移除 ' + names.length + ' 位学员：\n\n'
                       + names.join('、') + '\n\n'
-                      + '· 删除他们在本课次及之后课次的记录\n'
+                      + '· 删除他们在本课次及之后的普通学情记录，调课记录保留\n'
                       + '· 从班级名单移除（之后新增课次不会再自动为 TA 建记录）\n'
                       + '· 之前课次的历史记录与统计保持不变\n\n确认移除？';
                     if (window.confirm(msg)) onRemoveStudentsFromLesson?.(names, lessonNumber);
@@ -750,8 +781,8 @@ export function StudentTable({
             </div>
             <div className="bg-white rounded-xl p-4">
               <div className="h-[600px] border rounded-lg overflow-auto">
-      {/* 离班提醒：本课次没有记录的名单内学员（很可能是已离班） */}
-      {lessonRecords.length > 0 && !noticeDismissed && missingNames.length > 0 && (
+      {/* 先提醒补录；老师确认后才从本课起离班。 */}
+      {lessonRoster.hasEntries && !noticeDismissed && missingNames.length > 0 && (
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3">
           <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
           <div className="min-w-0 flex-1">
@@ -822,16 +853,16 @@ export function StudentTable({
                       //  · 本课次尚无记录（中途新加入的学员）→ 不能显示成 0 分
                       const enrolledAbsent = !!record && isAbsentRecord(record);
                       const transferred = !!record && isTransferRecord(record);
-                      const transferIn = !!record && isTransferIn(record);
+                      const transferIn = !!record && isTransferIn(record, lessonConfig);
                       const noRecord = !record;
-                      const quizDash = enrolledAbsent || (transferred && !transferIn) || noRecord;
+                      const quizDash = !record || !isRecordedQuiz(record, lessonConfig);
                       const weakPoints = record && !quizDash ? getWeakPoints(record) : [];
                       const totalScore = record?.totalScore || 0;
                       const correctRate = record?.correctRate || 0;
                       // 下拉展示取值：把导入/历史里的非标准文本对齐到配置选项，匹配不到则原样显示
                       const attendanceDisplay = resolveOptionForDisplay(record?.attendance, attendanceOpts);
                       // 调课按规则显示为「调入 ↩️ / 调出 ➡️」（2026-10-16 用户指定；只改显示不改存储）
-                      const transferLabel = transferred && record ? transferDisplayLabel(record) : '';
+                      const transferLabel = transferred && record ? transferDisplayLabel(record, lessonConfig) : '';
                       const attendanceShown = transferLabel || attendanceDisplay.value;
                       const classPerfDisplay = resolveOptionForDisplay(record?.classPerformance, classPerfOpts);
                       const homeworkDisplay = resolveOptionForDisplay(record?.homeworkStatus, homeworkOpts);
@@ -912,14 +943,10 @@ export function StudentTable({
                           <TableCell className="text-base tnum">
                             <div className="space-y-1">
                               <Select value={attendanceShown} onValueChange={(value) => handleAttendanceChange(studentName, unwrapClear(value))}>
-                                <SelectTrigger className={`w-24 h-9 text-sm rounded-lg ${optionToneClass(record?.attendance)} ${/迟到|缺勤|缺席/.test(record?.attendance || '') ? 'opt-negative' : ''}`} style={optStyleOf('attendance', record?.attendance)}><SelectValue placeholder="—" /></SelectTrigger>
+                                <SelectTrigger aria-label={`${studentName} 考勤`} className={`w-24 h-9 text-sm rounded-lg ${optionToneClass(record?.attendance)} ${/迟到|缺勤|缺席/.test(record?.attendance || '') ? 'opt-negative' : ''}`} style={optStyleOf('attendance', record?.attendance)}><SelectValue placeholder="—" /></SelectTrigger>
                                 <SelectContent>
                                   {CLEAR_ITEM}
-                                  {/* 调入/调出的展示项：仅用于显示当前状态，禁止选中——
-                                      选中会把「调入 ↩️」写进存储，attendanceKind 归一化后变 unknown，
-                                      该生会被当成正常到课计入统计（2026-10-17 修正） */}
-                                  {transferLabel && <SelectItem value={transferLabel} disabled>{transferLabel}</SelectItem>}
-                                  {attendanceDisplay.raw && <SelectItem value={attendanceDisplay.raw}>{attendanceDisplay.raw}</SelectItem>}
+                                  {attendanceDisplay.raw && !transferred && <SelectItem value={attendanceDisplay.raw}>{attendanceDisplay.raw}</SelectItem>}
                                   {attendanceOpts.map(opt => <SelectItem key={opt} value={opt}>{opt}</SelectItem>)}
                                 </SelectContent>
                               </Select>
@@ -978,7 +1005,8 @@ export function StudentTable({
                             // 附加项（口语）只在请假/缺勤时隐藏；调课与无记录时仍可登记。
                             // 调课要区分「调入/调出」：调入（有小测数据）分数正常显示并可编辑，
                             // 只有调出才隐藏——与上面 quizDash 的口径必须一致（2026-10-17 修正）。
-                            const hideCell = enrolledAbsent || noRecord || (transferred && !transferIn && !quizOptional);
+                            const blockInput = enrolledAbsent || (transferred && !transferIn && !quizOptional);
+                            const hideCell = blockInput || noRecord;
                             const rawScore = hideCell ? undefined : record?.scores?.[qt.id];
                             const isOptional = !!qt.excludeFromTotal;
                             const score = typeof rawScore === 'number' ? rawScore : 0;
@@ -1010,7 +1038,7 @@ export function StudentTable({
                                             style={{ transform: `scaleX(${barPct / 100})` }}
                                           />
                                         )}
-                                        <ScoreInput value={rawScore} max={qt.fullScore} label={`${studentName} ${qt.name}`} placeholder="—" onCommit={(n) => handleScoreChange(studentName, qt.id, n)} className={`${inputCls} w-16 h-9 text-center text-lg font-semibold rounded-lg`} />
+                                        <ScoreInput disabled={blockInput} value={rawScore} max={qt.fullScore} label={`${studentName} ${qt.name}`} placeholder="—" onCommit={(n) => handleScoreChange(studentName, qt.id, n)} className={`${inputCls} w-16 h-9 text-center text-lg font-semibold rounded-lg`} />
                                       </span>
                                     </TooltipTrigger>
                                     <TooltipContent><p>班均: {avgScore.toFixed(1)}</p><p>差距: {(score - avgScore) >= 0 ? '+' : ''}{(score - avgScore).toFixed(1)}</p></TooltipContent>
@@ -1114,7 +1142,7 @@ export function StudentTable({
                                 <Button variant="ghost" size="sm" onClick={() => record && onClearRecord(record.id)} disabled={!record} className="h-8 w-8 p-0 text-slate-400 hover:text-amber-600 hover:bg-amber-50" aria-label="清空记录内容" title="清空记录内容（保留考勤/学习轨迹，可撤销）"><Eraser className="w-4 h-4" /></Button>
                               )}
                               <Button variant="ghost" size="sm" onClick={() => handleDeleteRecord(studentName)} className="h-8 w-8 p-0 text-slate-400 hover:text-rose-600 hover:bg-rose-50" aria-label="删除记录" title="删除记录"><Trash2 className="w-4 h-4" /></Button>
-                              <Button variant="ghost" size="sm" onClick={() => onRemoveStudent(studentName)} className="h-8 w-8 p-0 text-slate-400 hover:text-slate-700 hover:bg-slate-100" aria-label="移除学生" title="移除学生"><UserMinus className="w-4 h-4" /></Button>
+                              {lessonRoster.eligibleForLeaving.includes(studentName) && <Button variant="ghost" size="sm" onClick={() => onRemoveStudent(studentName)} className="h-8 w-8 p-0 text-slate-400 hover:text-slate-700 hover:bg-slate-100" aria-label="移除学生" title="移除学生"><UserMinus className="w-4 h-4" /></Button>}
                             </div>
                           </TableCell>
                           )}
@@ -1180,10 +1208,14 @@ export function StudentTable({
       </CardContent>
       <Dialog open={showAddDialog} onOpenChange={setShowAddDialog}>
         <DialogContent className="liquid-glass-card">
-          <DialogHeader><DialogTitle>添加学员</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>添加学员</DialogTitle><DialogDescription>正式学员会加入本班名单。临时调入只登记本课。</DialogDescription></DialogHeader>
           <div className="space-y-4 mt-4">
             <Input placeholder="输入学生姓名" value={newStudentName} onChange={(e) => setNewStudentName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleAddStudent()} className="liquid-glass-input" />
-            <Button onClick={handleAddStudent} className="w-full liquid-glass-button">添加</Button>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button variant="outline" disabled={!newStudentName.trim() || students.includes(newStudentName.trim())}
+                onClick={() => handleAddStudent(true)}>登记临时调入</Button>
+              <Button disabled={!newStudentName.trim()} onClick={() => handleAddStudent()} className="liquid-glass-button">加入本班名单</Button>
+            </div>
           </div>
         </DialogContent>
       </Dialog>

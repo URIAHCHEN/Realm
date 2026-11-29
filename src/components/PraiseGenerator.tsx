@@ -1,14 +1,14 @@
 import { useState, useMemo, useEffect } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { attendanceKind } from '@/lib/attendance';
+import { attendanceKind, isRecordedQuiz, isTransferRecord, isAbsentRecord } from '@/lib/attendance';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { Trophy, Copy, Check, Sparkles } from 'lucide-react';
 import { generatePraise, copyToClipboard } from '@/lib/feedbackTemplates';
-import { createStudentActivityContext, isStudentActiveAtLesson, isStudentActiveForRange } from '@/lib/studentEligibility';
+import { createStudentActivityContext, isStudentActiveAtLesson } from '@/lib/studentEligibility';
 import type { StudentRecord, LessonConfig, QuestionType, ClassStats } from '@/types';
 
 type PraiseType = 'entrance' | 'listening' | 'comprehensive';
@@ -80,8 +80,7 @@ export function PraiseGenerator({
   const lessonRecords = useMemo(() =>
     records.filter(r =>
       r.lessonNumber === lessonNumber
-      && isStudentActiveForRange(activity, r.studentName, lessonNumber)
-      && isStudentActiveAtLesson(activity, r.studentName, lessonNumber)
+      && (isTransferRecord(r) || isStudentActiveAtLesson(activity, r.studentName, lessonNumber))
     ),
     [records, lessonNumber, activity]
   );
@@ -102,13 +101,13 @@ export function PraiseGenerator({
     // 口径再修（2026-10-08）：老师的 课后任务/作业 用的是**定性选项**（很棒哦👏 / 完成✅），
     // 既没有数值分、也没有"超赞"这类文案 —— 之前的判定必然恒为 0。
     // 现在按"是否登记为正向状态"统计，与老师实际填表方式一致。
-    const entrance = lessonRecords.filter(r => Number(r.totalScore) > 0).length;
+    const entrance = lessonRecords.filter(r => isRecordedQuiz(r, lessonConfig)).length;
     const listening = lessonRecords.filter(r =>
-      Number(r.listeningScore) > 0 || (!!r.listeningStatus && !NEG.test(String(r.listeningStatus)))
+      !isAbsentRecord(r) && (Number(r.listeningScore) > 0 || (!!r.listeningStatus && !NEG.test(String(r.listeningStatus))))
     ).length;
     const homework = lessonRecords.filter(r => {
       const v = norm(r.homeworkStatus);
-      if (!v || NEG.test(v)) return false;
+      if (isAbsentRecord(r) || !v || NEG.test(v)) return false;
       return /完成|超赞|超额|优秀|很棒|已交|交齐/.test(v);
     }).length;
     const allPresent = lessonRecords.filter(r => attendanceKind(r.attendance) === 'onTime').length;
@@ -118,7 +117,7 @@ export function PraiseGenerator({
       { label: '作业完成', value: homework },
       { label: '按时出勤', value: allPresent },
     ];
-  }, [lessonRecords]);
+  }, [lessonRecords, lessonConfig]);
 
   const handleGenerate = () => {
     if (lessonRecords.length === 0) return;

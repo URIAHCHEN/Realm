@@ -69,6 +69,8 @@ import { useDisplaySettings } from '@/hooks/useDisplaySettings';
 import type { ParsedRow, ScoreColumn } from '@/lib/docSync';
 import type { SyncSnapshot } from '@/lib/cloudSync';
 import type { AppConfig, LessonConfig, StudentRecord } from '@/types';
+import { enrolledStudents, recordsByStudent, repeatedTransferIns, rosterForLesson, shouldJoinOnImport } from '@/lib/classRoster';
+import { attendanceKind, isTransferRecord, normalizeAttendance, TRANSFER_IN_LABEL, TRANSFER_OUT_LABEL } from '@/lib/attendance';
 // 伴学萌宠：增量模块（不改动既有数据类型与逻辑）
 import { PetGarden } from '@/components/pet/PetGarden';
 import {
@@ -110,11 +112,11 @@ function App() {
   deleteClass,
   addStudentToClass,
   addStudents,
-  removeStudentFromLessonOnward,
+  removeStudentsFromLessonOnward,
   removeStudentFromClass,
   transferStudent,
   restoreStudentToClass,
-  removeStudentFromRoster,
+  undoStudentTransfer,
   saveLessonConfig,
   saveRecord,
   syncQuestionTypesFromImport,
@@ -243,27 +245,6 @@ function App() {
     const classData = classes[classId];
     if (!classData) { toast.error('目标班级不存在'); return; }
 
-    // 导入前的差异盘点（不自动删人，只提示）：
-    //  · 表中有、名单无 → 视为新学员（会在下方被新建）
-    //  · 名单有、表中无 → 视为"本次课未出现"。这类学员很可能已离班，
-    //    提示老师用「从本课次起移除」处理，而不是继续保留/新建空记录
-    {
-      const inTable = new Set(rows.map(r => r.studentName).filter(Boolean));
-      const rosterNames = classData.students || [];
-      const missing = rosterNames.filter(n => !inTable.has(n));
-      const toAdd = [...inTable].filter(n => !rosterNames.includes(n));
-      if (toAdd.length > 0) {
-        toast.info('本次表格有 ' + toAdd.length + ' 位新学员将加入名单：' + toAdd.slice(0, 6).join('、') + (toAdd.length > 6 ? ' 等' : ''));
-      }
-      if (missing.length > 0) {
-        toast.info(
-          '另外有 ' + missing.length + ' 位名单内学员未出现在本次表格：' + missing.slice(0, 6).join('、') + (missing.length > 6 ? ' 等' : '')
-          + '。若他们已离班，请在表格中勾选后点「从本课次起移除」（历史课次记录会保留）。',
-          { duration: 12000 }
-        );
-      }
-    }
-
     const cfg = getLessonConfig(classId, lessonNumber);
     const normTo = (options: string[]) => (v?: string) => {
       if (!v) return undefined;
@@ -290,12 +271,27 @@ function App() {
     const normHomework = normTo(cfg.homeworkOptions?.length ? cfg.homeworkOptions : DEFAULT_HOMEWORK_OPTIONS);
     const normListening = normTo(cfg.listeningOptions?.length ? cfg.listeningOptions : DEFAULT_LISTENING_OPTIONS);
 
-    const missing = Array.from(new Set(rows.map(r => r.studentName).filter(n => n && !classData.students.includes(n))));
-    if (missing.length > 0) addStudents(classId, missing, lessonNumber);
+    const byName = recordsByStudent(classData.records);
+    const enrolled = new Set(enrolledStudents(classData, byName, lesson => getLessonConfig(classId, lesson)));
+    const classifyAttendance = ({ studentName, attendance }: ParsedRow) => {
+      const text = normalizeAttendance(attendance);
+      if (text.includes('调出')) return TRANSFER_OUT_LABEL;
+      if (text.includes('调入')) return TRANSFER_IN_LABEL;
+      if (attendanceKind(attendance) === 'transfer') return attendance;
+      if (attendance) return normAttendance(attendance);
+      const prior = byName.get(studentName) || [];
+      return prior.find(record => record.lessonNumber === lessonNumber)?.attendance
+        || (!enrolled.has(studentName) && prior.some(isTransferRecord) ? TRANSFER_IN_LABEL : undefined);
+    };
+    const namedRows = rows.filter(row => row.studentName).map(row => ({ row, att: classifyAttendance(row) }));
+    const prepared = namedRows.filter(({ row, att }) => !shouldJoinOnImport(att)
+      || lessonNumber < (classData.studentLeaveLesson?.[row.studentName] ?? Infinity));
+    const skippedDeparted = namedRows.length - prepared.length;
+    const joining = [...new Set(prepared.filter(({ row, att }) => shouldJoinOnImport(att)
+      && !enrolled.has(row.studentName)).map(({ row }) => row.studentName))];
+    if (joining.length) addStudents(classId, joining, lessonNumber);
 
-    rows.forEach(row => {
-      if (!row.studentName) return;
-      const att = normAttendance(row.attendance);
+    prepared.forEach(({ row, att }) => {
       // 分数：优先按「列名 → 新题型 id」映射；映射不到时回退到解析阶段已命中的 id
       const scores: { [qtId: string]: number } = {};
       Object.entries(row.scoreValues || {}).forEach(([colName, v]) => {
@@ -326,8 +322,9 @@ function App() {
     setCurrentLessonFor(classId, lessonNumber);
     const typeCount = Object.keys(qtIdByColumn).length;
     toast.success(
-      `已导入 ${rows.length} 条到第${lessonNumber}课${missing.length ? `，新增 ${missing.length} 名学生` : ''}`
+      `已导入 ${prepared.length} 条到第${lessonNumber}课${joining.length ? `，新增 ${joining.length} 名在读学员` : ''}`
       + (typeCount ? `，题型配置已按表格对齐（${typeCount} 列）` : '')
+      + (skippedDeparted ? `，已跳过 ${skippedDeparted} 条正式离班后普通记录` : '')
     );
   };
 
@@ -368,20 +365,26 @@ function App() {
     toast.success('已登出');
   };
 
-  // —— 学生转班（hook 必须在早返回之前声明，避免登录态切换时 hook 数量变化）——
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
+  const [transferSuggestion, setTransferSuggestion] = useState<{ name: string; toClassId: string; sourceIds: string[] }>();
+  const enrolledByClass = useMemo(() => Object.fromEntries(Object.values(classes).map(cls => [
+    cls.id, enrolledStudents(cls, undefined, lesson => getLessonConfig(cls.id, lesson)),
+  ])), [classes, getLessonConfig]);
 
-  // 已转出学员：有历史记录但不在本班名单
+  // 转出名单只收正式转班、离班以及有普通历史记录的旧数据。
   const transferredOutStudents = useMemo(() => {
     if (!currentClass) return [];
-    const roster = new Set(currentClass.students);
-    const map = new Map<string, { name: string; recordCount: number; lastLesson: number }>();
-    currentClass.records.forEach(r => {
-      if (roster.has(r.studentName)) return;
-      const cur = map.get(r.studentName) || { name: r.studentName, recordCount: 0, lastLesson: 0 };
-      cur.recordCount += 1;
-      cur.lastLesson = Math.max(cur.lastLesson, r.lessonNumber);
-      map.set(r.studentName, cur);
+    const remaining = new Set(currentClass.students);
+    const departed = new Set(currentClass.records.filter(row => !isTransferRecord(row) && !remaining.has(row.studentName))
+      .map(row => row.studentName));
+    Object.keys(currentClass.studentLeaveLesson || {}).forEach(name => departed.add(name));
+    const map = new Map(Array.from(departed, name => [name, { name, recordCount: 0, lastLesson: 0 }]));
+    currentClass.records.forEach(row => {
+      const info = map.get(row.studentName);
+      if (info) {
+        info.recordCount += 1;
+        info.lastLesson = Math.max(info.lastLesson, row.lessonNumber);
+      }
     });
     return Array.from(map.values()).sort((a, b) => b.lastLesson - a.lastLesson);
   }, [currentClass]);
@@ -401,28 +404,24 @@ function App() {
 
   const [reviewOpen, setReviewOpen] = useState(false);
   const actor = (getCachedSession()?.email || '本机').split('@')[0];
-  /**
-   * 本课次"应在读"的名单：过滤掉尚未加入的学员（中途插班）。
-   * 判断依据优先用 studentJoinLesson（新增学员时登记），缺失时退回"该生最早的记录课次"。
-   * 作用：① 早于加入课次的课次里不显示该学员（避免被当成 0 分/离班）；
-   *       ② 离班提醒不会把"还没来的新生"误报成离班。
-   */
-  const firstLessonByStudent = useMemo(() => {
-    const map = new Map<string, number>();
-    (currentClass?.records || []).forEach(r => {
-      const cur = map.get(r.studentName);
-      if (cur == null || r.lessonNumber < cur) map.set(r.studentName, r.lessonNumber);
-    });
-    return map;
-  }, [currentClass]);
-  const rosterForLesson = useMemo(() => {
-    const list = currentClass?.students || [];
-    const joinMap = currentClass?.studentJoinLesson || {};
-    return list.filter(name => {
-      const start = joinMap[name] ?? firstLessonByStudent.get(name);
-      return start == null || start <= currentLessonNumber;
-    });
-  }, [currentClass, firstLessonByStudent, currentLessonNumber]);
+  const classConfigAt = useCallback((lesson: number) =>
+    currentClassId ? getLessonConfig(currentClassId, lesson) : undefined, [currentClassId, getLessonConfig]);
+  const lessonRoster = useMemo(() => currentClass
+    ? rosterForLesson(currentClass, currentLessonNumber, classConfigAt)
+    : { students: [], enrolled: [], eligibleForLeaving: [], missing: [], hasEntries: false },
+  [currentClass, currentLessonNumber, classConfigAt]);
+  const transferCandidates = useMemo(() => currentClass
+    ? repeatedTransferIns(currentClass, currentLessonNumber, classConfigAt).map(visit => ({
+      ...visit, sourceIds: Object.keys(enrolledByClass)
+        .filter(id => id !== currentClass.id && enrolledByClass[id].includes(visit.name)),
+    }))
+    : [], [currentClass, currentLessonNumber, classConfigAt, enrolledByClass]);
+  const enrolledForClass = useMemo(() => currentClass ? enrolledByClass[currentClass.id] : [], [currentClass, enrolledByClass]);
+  const reportStudents = useMemo(() => [...new Set([
+    ...enrolledForClass,
+    ...(currentClass?.records || []).map(row => row.studentName),
+  ])], [currentClass, enrolledForClass]);
+
   /** 组装当前全量快照（与云同步同一份结构） */
   const makeSnapshot = useCallback(() => ({
     appConfig,
@@ -501,13 +500,14 @@ function App() {
     if (!currentClass) return;
     if (!isEnabledForClass(petSnapshot, currentClass.id)) return;
     const prev = petSnapshot.classes[currentClass.id];
-    const next = settleClassPets(currentClass, prev, petSnapshot.settings, new Date().toISOString());
+    const next = settleClassPets({ ...currentClass, students: enrolledForClass }, prev, petSnapshot.settings, new Date().toISOString());
     const before = prev?.events?.length ?? 0;
     const changed = next.events.length !== before
-      || Object.keys(next.pets).some(name => next.pets[name].exp !== prev?.pets?.[name]?.exp);
+      || Object.keys(next.pets).some(name => next.pets[name].exp !== prev?.pets?.[name]?.exp
+        || next.pets[name].badges.join('\0') !== prev?.pets?.[name]?.badges.join('\0'));
     if (!changed) return;
     setPetSnapshot(snapshot => ({ ...snapshot, classes: { ...snapshot.classes, [currentClass.id]: next } }));
-  }, [currentClass, petSnapshot]);
+  }, [currentClass, enrolledForClass, petSnapshot]);
 
   // 未登录显示登录页面
   if (!isAuthenticated) {
@@ -526,7 +526,7 @@ function App() {
   const handlePetScore = (studentName: string, delta: number, reason: string) =>
     setPetSnapshot(s => addManualScore(s, petClassId, studentName, delta, reason, new Date().toISOString(), currentLessonNumber));
   const handlePetResetGroups = (count: number, mode: 'auto' | 'random') =>
-    setPetSnapshot(s => resetGroups(s, petClassId, currentClass?.students ?? [], count, mode));
+    setPetSnapshot(s => resetGroups(s, petClassId, enrolledForClass, count, mode));
   const handlePetStartBattle = (groupAId: string, groupBId: string, fromLesson: number, toLesson: number) =>
     setPetSnapshot(s => startBattle(s, petClassId, groupAId, groupBId, fromLesson, toLesson));
   const handlePetRevealBattle = (battleId: string) =>
@@ -553,25 +553,14 @@ function App() {
       toast.error('请先选择班级');
       return;
     }
-    if (currentClass.students.length === 0) {
+    if (lessonRoster.students.length === 0) {
       toast.error('请先添加学生');
       return;
     }
 
-    // 为每个学生创建记录（如果不存在）
-    // 但不为"当时还没加入"的学员补建更早课次的空记录：
-    // 中途加入的学员按 TA 实际有记录的第一个课次起算（否则会被当成 0 分参与早前课次统计）
-    const firstLessonOf = new Map<string, number>();
-    currentClass.records.forEach(r => {
-      const cur = firstLessonOf.get(r.studentName);
-      if (cur == null || r.lessonNumber < cur) firstLessonOf.set(r.studentName, r.lessonNumber);
-    });
-    currentClass.students.forEach(studentName => {
-      const existingRecord = currentRecords.find(r => r.studentName === studentName);
-      const joinedAt = currentClass.studentJoinLesson?.[studentName] ?? firstLessonOf.get(studentName);
-      if (!existingRecord && joinedAt != null && joinedAt > currentLessonNumber) {
-        return;   // 该学员本次课还没加入 → 不补建
-      }
+    const recorded = new Set(currentRecords.map(row => row.studentName));
+    lessonRoster.enrolled.forEach(studentName => {
+      const existingRecord = recorded.has(studentName);
       if (!existingRecord) {
         saveRecord(currentClass.id, {
           studentName,
@@ -625,7 +614,7 @@ function App() {
   // 处理添加学生
   const handleAddStudent = (studentName: string) => {
     if (!currentClassId) return;
-    if (currentClass?.students.includes(studentName)) {
+    if (enrolledForClass.includes(studentName)) {
       toast.error('该学生已存在');
       return;
     }
@@ -726,23 +715,20 @@ function App() {
     });
   };
 
-  const handleTransferStudent = (studentName: string, toClassId: string | null) => {
-    if (!currentClassId) return;
-    const fromClassId = currentClassId;
-    const fromName = currentClass?.name || '';
-    const toName = toClassId ? (classes[toClassId]?.name || '') : '';
-    transferStudent(studentName, fromClassId, toClassId);
+  const closeTransferDialog = () => {
     setIsTransferModalOpen(false);
+  };
+
+  const handleTransferStudent = (studentName: string, fromClassId: string, toClassId: string | null) => {
+    const changes = transferStudent(studentName, fromClassId, toClassId);
+    if (!changes.length) { toast.error('班级或学员名单已变更，请重新核对'); return; }
+    const fromName = classes[fromClassId].name;
+    const toName = toClassId ? classes[toClassId].name : '';
+    const targetStart = changes.find(change => change.classId === toClassId)?.after.joined;
+    closeTransferDialog();
     toast.success(toClassId ? `${studentName} 已从「${fromName}」转入「${toName}」` : `${studentName} 已从「${fromName}」转出`, {
-      description: '本班历史记录已保留（以往课次统计不变）；新班级学情从下一课次起重新统计',
-      action: {
-        label: '撤销',
-        onClick: () => {
-          restoreStudentToClass(studentName, fromClassId);
-          if (toClassId) removeStudentFromRoster(toClassId, studentName);
-          toast.success(`${studentName} 已恢复回「${fromName}」`);
-        }
-      },
+      description: targetStart ? `原班记录保留，目标班从第 ${targetStart} 课起正式在读` : '原班和目标班的历史学情均已保留',
+      action: { label: '撤销', onClick: () => undoStudentTransfer(studentName, changes) },
       duration: 8000,
     });
   };
@@ -784,7 +770,7 @@ function App() {
     }
 
     const csv = exportToCSV(
-      currentRecords,
+      currentRecords.filter(row => lessonRoster.students.includes(row.studentName)),
       currentLessonConfig,
       currentClass.name,
       currentLessonNumber
@@ -801,16 +787,15 @@ function App() {
       return;
     }
 
-    const lessonRecords = currentClass.records.filter(r => r.lessonNumber === currentLessonNumber);
     const nickMap = nicknames[currentClass.id] || {};
     const workbook = await exportClassRosterToExcel({
       className: currentClass.name,
       lessonNumber: currentLessonNumber,
-      students: currentClass.students,
-      records: lessonRecords,
+      enrolledStudents: lessonRoster.enrolled,
+      students: lessonRoster.students,
+      records: currentRecords,
       nicknames: nickMap,
-      questionTypes: currentLessonConfig.questionTypes,
-      customFields: currentLessonConfig.customFields || []
+      config: currentLessonConfig,
     });
     downloadExcel(workbook, `${currentClass.name}第${currentLessonNumber}课名单.xlsx`);
     toast.success('Excel 名单已导出！');
@@ -1051,7 +1036,7 @@ function App() {
           </TabsTrigger>
         </TabsList>
         <ClassSelector
-          classes={classes}
+          classes={Object.fromEntries(Object.values(classes).map(cls => [cls.id, { ...cls, students: enrolledByClass[cls.id] }]))}
           currentClassId={currentClassId}
           onSelectClass={setCurrentClassId}
           onCreateClass={createClass}
@@ -1078,8 +1063,15 @@ function App() {
                 <StudentTable
                   classId={currentClassId ?? undefined}
                   key={`${currentClassId ?? 'none'}:${currentLessonNumber}`}
-                  students={rosterForLesson}
+                  students={lessonRoster.students}
                   records={currentClass?.records || []}
+                  lessonRoster={lessonRoster}
+                  transferCandidates={transferCandidates}
+                  onReviewTransfer={visit => {
+                    if (!currentClassId) return;
+                    setTransferSuggestion({ name: visit.name, toClassId: currentClassId, sourceIds: visit.sourceIds });
+                    setIsTransferModalOpen(true);
+                  }}
                   lessonConfig={currentLessonConfig}
                   lessonNumber={currentLessonNumber}
                   getNickname={(name) => getStudentNickname(name, currentClassId || undefined)}
@@ -1091,13 +1083,15 @@ function App() {
                   onDeleteRecord={handleDeleteRecord}
                   onClearRecord={handleClearRecord}
                   onDeleteStudentRecords={handleDeleteStudentRecords}
-                  onRemoveStudentsFromLesson={(names: string[], fromLesson: number) => {
+                  onRemoveStudentsFromLesson={(names, fromLesson) => {
                     if (!currentClass) return;
-                    let n = 0;
-                    names.forEach(nm => { n += removeStudentFromLessonOnward(currentClass.id, nm, fromLesson); });
-                    toast.success(n > 0
-                      ? `已从第 ${fromLesson} 课起移除 ${names.length} 位学员（清掉 ${n} 条记录），历史课次记录保留`
-                      : `已将 ${names.length} 位移出名单（第 ${fromLesson} 课起无待删记录，历史记录保留）`);
+                    removeStudentsFromLessonOnward(currentClass.id, names, fromLesson);
+                    toast.success(`已从第 ${fromLesson} 课起移除 ${names.length} 位学员，调课记录和更早的历史已保留`);
+                  }}
+                  onAddTransferIn={name => {
+                    if (currentClass && !lessonRoster.students.includes(name)) {
+                      saveRecord(currentClass.id, { studentName: name, lessonNumber: currentLessonNumber, attendance: TRANSFER_IN_LABEL });
+                    }
                   }}
                   onAddStudent={handleAddStudent}
                   onRemoveStudent={handleRemoveStudent}
@@ -1122,16 +1116,16 @@ function App() {
               </div>
               {/* 左侧边栏 */}
               <div className="w-full xl:order-first xl:w-72 flex-shrink-0 space-y-4">
-                <ClassInfoCard
-                  classData={currentClass}
+                {currentClass && <ClassInfoCard
+                  classData={{ ...currentClass, students: enrolledForClass }}
                   onManageStudents={() => setIsImportModalOpen(true)}
-                  onTransferStudent={() => setIsTransferModalOpen(true)}
+                  onTransferStudent={() => { setTransferSuggestion(undefined); setIsTransferModalOpen(true); }}
                   transferredOut={transferredOutStudents}
                   onRestoreStudent={handleRestoreTransferred}
                   onViewStudent={handleViewStudentAnalysis}
                   getNickname={(name) => getStudentNickname(name, currentClassId || undefined)}
                   lessonNumber={currentLessonNumber}
-                />
+                />}
               </div>
             </div>
           </ErrorBoundary>
@@ -1146,9 +1140,10 @@ function App() {
               records={currentClass?.records || []}
               lessonConfig={currentLessonConfig}
               lessonNumber={currentLessonNumber}
+              configAtLesson={classConfigAt}
               getNickname={(name) => getStudentNickname(name, currentClassId || undefined)}
               calculateClassStats={calculateClassStats}
-              students={currentClass?.students || []}
+              students={enrolledForClass}
               studentJoinLesson={currentClass?.studentJoinLesson}
               studentLeaveLesson={currentClass?.studentLeaveLesson}
             />
@@ -1158,7 +1153,7 @@ function App() {
               lessonNumber={currentLessonNumber}
               getNickname={(name) => getStudentNickname(name, currentClassId || undefined)}
               calculateClassStats={calculateClassStats}
-              students={currentClass?.students || []}
+              students={enrolledForClass}
               studentJoinLesson={currentClass?.studentJoinLesson}
               studentLeaveLesson={currentClass?.studentLeaveLesson}
               onSaveLessonConfig={handleSaveLessonConfig}
@@ -1181,7 +1176,7 @@ function App() {
                     const cls = id ? classes[id] : undefined;
                     if (id && !cls) return null;
                     return <div key={id ?? 'unassigned'} hidden={id !== currentClassId}>
-                      <EssayReviewPanel className={cls?.name ?? ''} students={cls?.students ?? []} />
+                      <EssayReviewPanel className={cls?.name ?? ''} students={cls ? enrolledByClass[cls.id] : []} />
                     </div>;
                   })}
                 </Suspense>
@@ -1214,7 +1209,7 @@ function App() {
             <FeedbackGenerator
                 key={`${currentClassId ?? 'none'}:${currentLessonNumber}`}
               className={currentClass?.name || ''}
-              students={rosterForLesson}
+              students={lessonRoster.students}
               records={currentClass?.records || []}
               lessonConfig={currentLessonConfig}
               lessonNumber={currentLessonNumber}
@@ -1283,10 +1278,10 @@ function App() {
               <Suspense fallback={<ModuleLoading label="校内成绩" />}>
                 <SchoolScorePanel
                   key={currentClassId}
-                  students={currentClass?.students || []}
-                  scores={currentClass ? currentClass.students.flatMap(name => getStudentSchoolScores(name, currentClass.id)) : []}
+                  students={enrolledForClass}
+                  scores={currentClass ? enrolledForClass.flatMap(name => getStudentSchoolScores(name, currentClass.id)) : []}
                   currentClassId={currentClass?.id}
-                  rosters={Object.values(classes)}
+                  rosters={Object.values(classes).map(cls => ({ ...cls, students: enrolledByClass[cls.id] }))}
                   schoolScores={schoolScores}
                   getRosterNickname={getStudentNickname}
                   importResult={schoolImportResult}
@@ -1304,7 +1299,7 @@ function App() {
             <ErrorBoundary label="季度成绩单">
               <Suspense fallback={<ModuleLoading label="季度成绩单" />}>
                 <QuarterlyReportPanel
-                  students={currentClass?.students || []}
+                  students={enrolledForClass}
                   records={currentClass?.records || []}
                   currentClassName={currentClass?.name || ''}
                   getNickname={(name) => getStudentNickname(name, currentClassId || undefined)}
@@ -1317,9 +1312,9 @@ function App() {
             <Suspense fallback={<ModuleLoading label="学情报告" />}>
               <StudentReport
                 qtCategoryOverrides={effectiveQtCategories}
-                students={currentClass?.students || []}
+                students={reportStudents}
                 records={currentClass?.records || []}
-                schoolScores={currentClass ? Object.fromEntries(currentClass.students.map(name => [name, getStudentSchoolScores(name, currentClass.id)])) : {}}
+                schoolScores={currentClass ? Object.fromEntries(reportStudents.map(name => [name, getStudentSchoolScores(name, currentClass.id)])) : {}}
                 lessonConfigs={currentClass?.lessonConfigs || {}}
                 getNickname={(name) => getStudentNickname(name, currentClassId || undefined)}
                 currentClassName={currentClass?.name || ''}
@@ -1418,7 +1413,7 @@ function App() {
       <StudentImportModal
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
-        students={currentClass?.students || []}
+        students={enrolledForClass}
         onSave={handleImportStudents}
       />
 
@@ -1426,12 +1421,13 @@ function App() {
       {currentClass && (
         <TransferStudentDialog
           open={isTransferModalOpen}
-          onClose={() => setIsTransferModalOpen(false)}
+          onClose={closeTransferDialog}
           fromClassId={currentClass.id}
           fromClassName={currentClass.name}
-          students={currentClass.students}
+          students={enrolledForClass}
+          suggestion={transferSuggestion}
           classes={Object.values(classes).map(c => ({
-            id: c.id, name: c.name, students: c.students, recordCount: c.records.length
+            id: c.id, name: c.name, students: enrolledByClass[c.id]
           }))}
           getNickname={(name) => getStudentNickname(name, currentClassId || undefined)}
           onConfirm={handleTransferStudent}

@@ -2,7 +2,7 @@
 // 排版策略：table-layout:fixed 固定列宽 + 全居中 + 等宽数字 + 统一徽章尺寸，保证截图整齐美观
 import type { Class, QuestionType, StudentRecord, CustomField, OralRatingConfig } from '@/types';
 import type { ExportStyle } from '@/lib/displaySettings';
-import { attendanceKind, isQuizAssessed, transferDisplayLabel } from '@/lib/attendance';
+import { attendanceKind, isRecordedQuiz, transferDisplayLabel } from '@/lib/attendance';
 import { optionTone, optionToneLevel } from '@/lib/optionTone';
 import { classSnapshotOfLesson } from '@/lib/lessonStats';
 import { buildOralRatings, oralKey, oralToneColor } from '@/lib/oralRating';
@@ -184,14 +184,15 @@ export function buildPublicityHTML(
 ): string {
   const p = PALETTES[style] || PALETTES.gradient;
   // 公示只列「当次在课且参与小测」的学员：请假/缺勤不列；调课-调出（无分）不列，调课-调入（有分）正常上榜（2026-10-16）
-  const sorted = [...records].filter(r => isQuizAssessed(r)).sort((a, b) => b.totalScore - a.totalScore);
+  const quizConfig = { questionTypes, customFields };
+  const sorted = records.filter(r => isRecordedQuiz(r, quizConfig)).sort((a, b) => b.totalScore - a.totalScore);
   const fullScore =
     questionTypes.reduce((sum, qt) => (qt.excludeFromTotal ? sum : sum + qt.fullScore), 0) +
     customFields.reduce((sum, cf) => sum + (cf.kind === 'number' && cf.includeInTotal ? (cf.fullScore || 0) : 0), 0);
   const hasData = sorted.length > 0;
 
   // 班级平均值（口径与学情表一致：请假/缺勤学员不计入平均分）
-  const presentRecords = records.filter(r => isQuizAssessed(r));
+  const presentRecords = sorted;
   const avg = (nums: number[]) => nums.length > 0 ? Math.round(nums.reduce((a, b) => a + b, 0) / nums.length * 10) / 10 : 0;
   const avgTotal = presentRecords.length > 0 ? avg(presentRecords.map(r => r.totalScore)) : 0;
   const avgRate = presentRecords.length > 0 ? avg(presentRecords.map(r => r.correctRate)) : 0;
@@ -200,12 +201,7 @@ export function buildPublicityHTML(
     // 口径与学情表（calculateClassStats）一致：
     //  · 计入总分的题型：到课学员的 0 分也计入（不能 filter(s>0)，否则班均虚高）
     //  · 附加项（口语等）：只统计已登记的值
-    const nums = qt.excludeFromTotal
-      ? presentRecords.map(r => r.scores[qt.id]).filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
-      : presentRecords.map(r => {
-          const v = r.scores[qt.id];
-          return typeof v === 'number' && Number.isFinite(v) ? v : 0;
-        });
+    const nums = presentRecords.map(r => r.scores?.[qt.id]).filter(Number.isFinite);
     avgQtScores[qt.id] = nums.length > 0 ? avg(nums) : 0;
   });
   const avgCustomScores: { [cfId: string]: number } = {};
@@ -281,7 +277,7 @@ export function buildPublicityHTML(
     const rateColor = ratePct < 80 ? '#dc2626' : (style === 'dark' ? p.text : '#16a34a');
     // 调课显示替换（2026-10-16）：按调入/调出规则展示「调入 ↩️ / 调出 ➡️」，配色沿用调课语义色
     const attPill = attendanceKind(r.attendance) === 'transfer'
-      ? statePill(r.attendance || '', transferDisplayLabel(r))
+      ? statePill(r.attendance || '', transferDisplayLabel(r, quizConfig))
       : statePill(r.attendance || '', attendanceEmoji(r.attendance));
     const hwPill = statePill(r.homeworkStatus || '', homeworkEmoji(r.homeworkStatus));
     const lsTone = r.listeningStatus === '具体分数' ? '完成' : (r.listeningStatus || '');

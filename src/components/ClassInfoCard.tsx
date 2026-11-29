@@ -166,7 +166,7 @@ export function ClassInfoCard({ classData, onManageStudents, onTransferStudent, 
               {transferredOut.map(t => (
                 <div key={t.name} className="flex items-center gap-2 text-xs rounded-lg border border-dashed border-slate-200 bg-slate-50/60 px-2.5 py-1.5">
                   <span className="text-slate-500 line-through">{t.name}</span>
-                  <span className="text-slate-400">{t.recordCount} 条记录 · 至第{t.lastLesson}课</span>
+                  <span className="text-slate-400">{t.recordCount ? `${t.recordCount} 条记录 · 至第${t.lastLesson}课` : '暂无学情记录'}</span>
                   <span className="ml-auto flex items-center gap-1">
                     {onViewStudent && (
                       <button onClick={() => onViewStudent(t.name)} title="查看历史学情分析" className="p-1 rounded-md text-slate-400 hover:text-[color:var(--brand)] hover:bg-white">

@@ -16,8 +16,8 @@ export function attendanceKind(att: string | undefined | null): AttendanceKind {
   const s = normalizeAttendance(att);
   if (!s) return 'unknown';
   // 「未到校/无故缺勤」这类含「未/缺」的自定义项按缺勤处理
+  if (s.includes('调课') || /调入|调出/.test(s)) return 'transfer';
   if (s.includes('迟到')) return 'late';
-  if (s.includes('调课')) return 'transfer';
   // 「假」单独判断：病假/事假/公假/丧假 都不含"请假"三个字，
   // 只匹配"请假"会让这些学生被当成到课，进而照常生成成绩分析（用户反馈的问题）
   if (s.includes('请假') || s.includes('病假') || s.includes('事假') || s.includes('公假') || s.includes('假')) return 'leave';
@@ -92,29 +92,28 @@ export function hasLessonQuizInput(
   return hasQuestionScore || hasCustomScore;
 }
 
-/** 调课细分：调入（有小测数据）→ 正常参与统计；否则为调出 */
-export function isTransferIn(r: StudentRecord, config?: QuizConfig): boolean {
-  return attendanceKind(r.attendance) === 'transfer' && hasLessonQuizInput(r.scores, r.customValues, config);
+/** 明确选了调入或调出时，以老师登记为准。旧「调课」记录仍按本课小测输入推断。 */
+export function transferDirection(r: Pick<StudentRecord, 'attendance' | 'scores' | 'customValues'>, config?: QuizConfig): 'in' | 'out' | undefined {
+  if (attendanceKind(r.attendance) !== 'transfer') return;
+  const text = normalizeAttendance(r.attendance);
+  if (text.includes('调出')) return 'out';
+  if (text.includes('调入')) return 'in';
+  return hasLessonQuizInput(r.scores, r.customValues, config) ? 'in' : 'out';
 }
 
-/** 调课显示文案（只改显示、不改存储值）：调入 ↩️ / 调出 ➡️（2026-10-16 用户指定） */
+export function isTransferIn(r: StudentRecord, config?: QuizConfig): boolean {
+  return transferDirection(r, config) === 'in';
+}
+
 export const TRANSFER_IN_LABEL = '调入 ↩️';
 export const TRANSFER_OUT_LABEL = '调出 ➡️';
-export function transferDisplayLabel(r: StudentRecord): string {
-  return isTransferIn(r) ? TRANSFER_IN_LABEL : TRANSFER_OUT_LABEL;
+export function transferDisplayLabel(r: StudentRecord, config?: QuizConfig): string {
+  return isTransferIn(r, config) ? TRANSFER_IN_LABEL : TRANSFER_OUT_LABEL;
 }
 
-/**
- * 小测是否在本次课评估：请假/缺勤不评估；调课分两种（2026-10-16 更新）：
- *  · **调入**（调课且有小测数据）→ 正常评估，参与总分/正确率/排名/班均/报告等各类统计
- *  · **调出**（调课且未录分）→ 不评估
- * 注意：作业（课堂练习/课后任务）与口头（口语得分等附加项）不受此限制 ——
- * 调课学生这些照常记录，也要进对应统计（由各调用点按需选择）。
- */
+/** 调出和请假缺勤排除小测，调入可录分。调课的作业、口语照常记录。 */
 export function isQuizAssessed(r: StudentRecord, config?: QuizConfig): boolean {
-  if (isAbsentRecord(r)) return false;
-  if (isTransferRecord(r)) return isTransferIn(r, config);
-  return true;
+  return !isAbsentRecord(r) && transferDirection(r, config) !== 'out';
 }
 
 /** 已录入计分项才进入小测统计，明确登记的 0 分有效。 */

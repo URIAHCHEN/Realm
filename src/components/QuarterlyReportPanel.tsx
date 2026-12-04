@@ -82,7 +82,6 @@ export function QuarterlyReportPanel({
   const quarter = quarters.find(q => q.key === quarterKey) ?? quarters[0];
 
   // 口语题型 id 集合：题型配置按课次各存一份，同名题型 id 不同，必须逐课收集。
-  // 真实数据里口语是一道独立题型（名称「口语得分」），不是「课后任务」那个分数栏。
   const oralTypeIds = useMemo(() => {
     const ids = new Set<string>();
     if (!getQuestionTypes) return ids;
@@ -101,7 +100,6 @@ export function QuarterlyReportPanel({
   }, [records, students, student, quarter, currentClassName, teacher, oralTypeIds]);
 
   // 本季度没口语分、但别的季度有时，给一条提示，避免被读成"漏统计"。
-  // （真实数据里口语是独立题型，某些季度整班都没登记，属数据事实而非缺陷）
   const oralHints = useMemo(() => {
     if (!stats || stats.oralCount > 0 || !quarter) return [] as string[];
     return quarters

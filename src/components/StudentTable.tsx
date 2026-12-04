@@ -59,7 +59,6 @@ interface StudentTableProps {
   onViewStudentAnalysis: (studentName: string) => void;
   /** 行悬停快捷操作：复制该生本课反馈（由 App 统一生成） */
   onCopyStudentFeedback?: (studentName: string) => void;
-  /** 课次切换条（从左侧卡片并入表头，2026-10-24） */
   lessonBar?: React.ReactNode;
   /** 题型名 → 板块覆盖（与报告/反馈同口径） */
   qtCategoryOverrides?: Record<string, string>;
@@ -112,7 +111,7 @@ function ScoreInput({ value, max, onCommit, className, placeholder, label, disab
   const [focused, setFocused] = useState(false);
   // 显示值：聚焦时用本地缓冲（输入即时可见），失焦时直接用记录值（无需 effect 同步，避免级联渲染）
   const shown = focused ? text : (value !== undefined ? String(value) : '');
-  // 性能（2026-10-23）：原来每次按键都 onCommit → 整表重算 + 重排 + 落库，40 人×20 课次时每键 ~67ms。
+  // 性能：原来每次按键都 onCommit → 整表重算 + 重排 + 落库，40 人×20 课次时每键 ~67ms。
   // 现在输入即时显示、落库防抖 260ms；失焦/卸载立即 flush，不丢数据。
   const pendingRef = useRef<number | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -177,11 +176,6 @@ function ScoreInput({ value, max, onCommit, className, placeholder, label, disab
   );
 }
 
-/**
- * 行内备注输入（调课原因等自由文本）：2026-10-23
- * 原来 onChange 直接写库 → 每敲一个字都整表重算 + 重排 + 落库（40 人×20 课次时明显卡顿）。
- * 现在本地即时显示、400ms 防抖落库，失焦/卸载立即 flush。
- */
 function NoteInput({ value, onCommit, placeholder, className }: {
   value: string; onCommit: (v: string) => void; placeholder?: string; className?: string;
 }) {
@@ -237,7 +231,7 @@ export function StudentTable({
   const [bulkValue, setBulkValue] = useState('');
   const [bulkQtId, setBulkQtId] = useState('');
   const { settings } = useDisplaySettings();
-  // 列显隐 = 全局显示设置 ∩ 本课次隐藏列表（2026-10-24：支持"这一课不看课堂表现"这类按课次收列）
+  // 列显隐 = 全局显示设置 ∩ 本课次隐藏列表
   const hiddenByLesson = lessonConfig.hiddenColumns || [];
   const col = (id: string) => isColumnVisible(settings, id) && !hiddenByLesson.includes(id);
   const customFields = useMemo(() => lessonConfig.customFields || [], [lessonConfig.customFields]);
@@ -425,7 +419,7 @@ export function StudentTable({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [students, sortKey, sortDir, recordByKey]);
 
-  // 渐进式渲染（2026-10-23）：整表一次性挂载在 60 人班要 ~490ms（每行 4 个下拉）。
+  // 渐进式渲染：整表一次性挂载在 60 人班要 ~490ms（每行 4 个下拉）。
   // 先渲染首屏 14 行（立即可录分），其余每 80ms 补 16 行，60 人约 0.4s 内补齐，最终 DOM 一致。
   const [rowLimit, setRowLimit] = useState(14);
   useEffect(() => { setRowLimit(14); }, [lessonNumber]);
@@ -849,7 +843,7 @@ export function StudentTable({
                       // 不显示分数、不进小测计算的情形（统一渲染 -）：
                       //  · 请假/缺勤 → 整行都不评
                       //  · 调课-调出（无小测数据）→ 小测不评（成绩以原班级为准），但作业/口头照常
-                      //  · 调课-调入（有小测数据，2026-10-16 新增）→ **正常显示分数并参与统计**
+                      //  · 调课-调入→ **正常显示分数并参与统计**
                       //  · 本课次尚无记录（中途新加入的学员）→ 不能显示成 0 分
                       const enrolledAbsent = !!record && isAbsentRecord(record);
                       const transferred = !!record && isTransferRecord(record);
@@ -861,7 +855,7 @@ export function StudentTable({
                       const correctRate = record?.correctRate || 0;
                       // 下拉展示取值：把导入/历史里的非标准文本对齐到配置选项，匹配不到则原样显示
                       const attendanceDisplay = resolveOptionForDisplay(record?.attendance, attendanceOpts);
-                      // 调课按规则显示为「调入 ↩️ / 调出 ➡️」（2026-10-16 用户指定；只改显示不改存储）
+                      // 调课按规则显示为「调入 ↩️ / 调出 ➡️」
                       const transferLabel = transferred && record ? transferDisplayLabel(record, lessonConfig) : '';
                       const attendanceShown = transferLabel || attendanceDisplay.value;
                       const classPerfDisplay = resolveOptionForDisplay(record?.classPerformance, classPerfOpts);
@@ -1004,7 +998,7 @@ export function StudentTable({
                             const quizOptional = !!qt.excludeFromTotal;
                             // 附加项（口语）只在请假/缺勤时隐藏；调课与无记录时仍可登记。
                             // 调课要区分「调入/调出」：调入（有小测数据）分数正常显示并可编辑，
-                            // 只有调出才隐藏——与上面 quizDash 的口径必须一致（2026-10-17 修正）。
+                            // 只有调出才隐藏——与上面 quizDash 的口径必须一致。
                             const blockInput = enrolledAbsent || (transferred && !transferIn && !quizOptional);
                             const hideCell = blockInput || noRecord;
                             const rawScore = hideCell ? undefined : record?.scores?.[qt.id];

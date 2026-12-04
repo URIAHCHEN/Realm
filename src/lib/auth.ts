@@ -1,7 +1,7 @@
 // Supabase Auth（GoTrue）轻封装：邮箱+密码 注册/登录/会话保持/自动刷新。
 // 会话存 localStorage，应用进入与否由真实会话驱动；同步请求携带用户 JWT 以通过收紧后的 RLS。
 
-import { BUILD_SUPABASE_KEY, BUILD_SUPABASE_URL } from '@/lib/config';
+import { BUILD_SUPABASE_KEY, BUILD_SUPABASE_URL, hasBundledBackend } from '@/lib/config';
 import { markBackendOffline, markBackendOnline, isTransientBackendFailure, offlineHint } from '@/lib/connectivity';
 
 export interface AuthSession {
@@ -55,7 +55,7 @@ export function getCachedSession(): AuthSession | null {
     if (!s.access_token || !s.refresh_token) return null;
     // expires_at 必须是有限数字：损坏值（NaN/字符串）会让 ensureFreshToken
     // 每次请求都判定「已过期」并触发刷新。给一个 1 小时的兜底有效期，
-    // 真过期时请求会 401 → clearSession 走重新登录（2026-10-17 加固）
+    // 真过期时请求会 401 → clearSession 走重新登录
     if (typeof s.expires_at !== 'number' || !Number.isFinite(s.expires_at)) {
       return { ...s, expires_at: Math.floor(Date.now() / 1000) + 3600 };
     }
@@ -100,6 +100,7 @@ async function callGoTrue(path: string, init: RequestInit): Promise<Response> {
 
 /** 登录；返回错误时 message 为可读中文提示 */
 export async function signIn(email: string, password: string): Promise<{ ok: boolean; message: string }> {
+  if (!hasBundledBackend()) return { ok: false, message: '此站点尚未配置登录，请联系管理员' };
   try {
     const res = await callGoTrue('/token?grant_type=password', {
       method: 'POST',
@@ -129,6 +130,7 @@ export async function signIn(email: string, password: string): Promise<{ ok: boo
 
 /** 注册（是否需要邮箱验证取决于 Supabase Auth 设置；autoconfirm 开启时直接返回会话） */
 export async function signUp(email: string, password: string): Promise<{ ok: boolean; message: string }> {
+  if (!hasBundledBackend()) return { ok: false, message: '此站点尚未配置登录，请联系管理员' };
   if (password.length < 6) return { ok: false, message: '密码至少 6 位' };
   try {
     const res = await callGoTrue('/signup', {

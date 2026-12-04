@@ -113,15 +113,6 @@ const TONE_BADGE: Record<string, string> = {
   muted: 'bg-black/[0.06] text-[color:var(--ink-2)]',
 };
 
-/**
- * 选项词云（2026-10-16）：只渲染出现过的选项，字号随出现次数放大 —— 替代"整片 0 次占位"的磁贴墙。
- * 用于班级报告的出勤/作业/课后任务概况。
- */
-/**
- * 频次条：一行一个选项，长度=相对最高频项，右侧给次数与占比。
- * 用于出勤 / 课堂练习 / 课后任务 —— 原来用 2 列大数字磁贴，选项少时留下大片空白、
- * 选项多时又上下错位（2026-10-25 用户反馈），改成等高的行式频次图后三栏对齐。
- */
 function FrequencyBars({ items, emptyText }: { items: { option: string; count: number }[]; emptyText: string }) {
   const visible = items.filter(item => item.count > 0);
   const total = visible.reduce((sum, item) => sum + item.count, 0);
@@ -175,7 +166,6 @@ export interface PersonalReportProps {
   /** 统计结果类型直接取自 lib/reportStats，避免视图再声明一份接口导致字段漂移 */
   studentStats: StudentReportStats | null;
   examTableData: { examName: string; date: string; score: number; totalScore: number; rate: number; classRank: string; gradeRank: string }[];
-  // 2026-10-16：分布/趋势/成绩三图统一按大题型板块归类（pieData.full/rate = 板块合计与得分率）
   pieData: { name: string; value: number; color: string; full?: number; rate?: number }[];
   barData: Record<string, number | string>[];
   comboTrend: Record<string, number | string | null>[];
@@ -318,8 +308,7 @@ export function PersonalReportView({
   // 窄屏下参考线标签会压在柱子上：移动端只留虚线，含义交给章节说明
   const isMobile = useIsMobile();
   // 统一使用全站板块配色（qtCategories.categoryColor）：
-  // 旧实现在这里另写了一套灰调色板，同一个"语法"在趋势图是蓝、在卷面明细是灰蓝，
-  // 多色叠在一起就显脏（2026-10-25 用户反馈"颜色很丑"）。
+  // 多色叠在一起就显脏。
   const scoreCategories = useMemo(
     () => categoriesFromRows(barData as unknown as Record<string, unknown>[], ['lesson', 'lessonNum', 'score', 'correctRate', 'fullMark']),
     [barData],
@@ -619,7 +608,7 @@ export function PersonalReportView({
                   <Tooltip content={<CompositionTooltip categories={scoreCategories} />} />
                   {scoreCategories.map(cat => (
                     // 不启用入场动画：动画过程中色块还在生长、百分比标签已是终值，
-                    // 截图/导出会得到「83% 只占半条」这种自相矛盾的画面（2026-10-25 修正）。
+                    // 截图/导出会得到「83% 只占半条」这种自相矛盾的画面。
                     <Bar key={cat.name} dataKey={`${cat.name}__pct`} name={cat.name} stackId="score" fill={cat.color} maxBarSize={26} isAnimationActive={false}>
                       <LabelList dataKey={`${cat.name}__pct`} content={StackPercentLabel} />
                     </Bar>
@@ -1468,7 +1457,6 @@ function StudentFeedback({
     : 0;
 
   // 同名题型已在统计层按名称归并（见 lib/questionTypeStats），这里直接逐条渲染，
-  // 不再用 id 反查 —— 旧实现按 id 查找，合并后 id 不再唯一，会查不到而显示 0 分。
   const questionTypeFeedbacks = avgQuestionTypeScores.map(qt => {
     const rate = qt.fullScore > 0 ? Math.round((qt.avgScore / qt.fullScore) * 100) : 0;
     const sameFull = qt.byLesson.length <= 1

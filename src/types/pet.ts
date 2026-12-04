@@ -143,7 +143,6 @@ export const DEFAULT_PET_SETTINGS: PetSettings = {
   levelTable: [0, 10, 25, 45, 70, 100, 135, 175],
 };
 
-/** 徽章语义（2026-10-28 调整：全部改为教师日常口径，去掉了空泛的“互助/整洁”） */
 export const PET_BADGES: PetBadgeDef[] = [
   { id: 'speak', name: '表达之星', rule: '课堂表现正向满 3 次', mode: 'auto', icon: 'speak' },
   { id: 'persist', name: '坚持之星', rule: '连续 3 课次完成作业', mode: 'auto', icon: 'persist' },

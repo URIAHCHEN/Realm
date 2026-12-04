@@ -54,7 +54,7 @@ export function PraiseGenerator({
   const customTemplates = lessonConfig.praiseTemplates || [];
   const activeTemplate = customTemplates.find(t => t.id === templateId);
 
-  // 公示参数（2026-10-24）：不同表彰类型各有口径，可按课次保存
+  // 公示参数：不同表彰类型各有口径，可按课次保存
   const pParams = lessonConfig.praiseParams || {};
   const entranceTopN = pParams.entranceTopN ?? 3;
   const listeningTopN = pParams.listeningTopN ?? 5;
@@ -98,7 +98,7 @@ export function PraiseGenerator({
     const norm = (v?: string | null) => (v || '').replace(/[^\p{Script=Han}A-Za-z0-9]/gu, '');
     // 负面关键词：用于把"未完成/请假"这类从正向统计里剔除
     const NEG = /未完成|未交|未做|未带|没带|没做|请假|缺勤|缺席|迟到|补交|不合格|未参与/;
-    // 口径再修（2026-10-08）：老师的 课后任务/作业 用的是**定性选项**（很棒哦👏 / 完成✅），
+    // 口径再修：老师的 课后任务/作业 用的是**定性选项**（很棒哦👏 / 完成✅），
     // 既没有数值分、也没有"超赞"这类文案 —— 之前的判定必然恒为 0。
     // 现在按"是否登记为正向状态"统计，与老师实际填表方式一致。
     const entrance = lessonRecords.filter(r => isRecordedQuiz(r, lessonConfig)).length;
@@ -134,7 +134,7 @@ export function PraiseGenerator({
     setPraise(generatedPraise);
   };
 
-  // 模板/表彰类型/数据变化时自动重算公示表彰（2026-10-24）：
+  // 模板/表彰类型/数据变化时自动重算公示表彰：
   // 原来必须手点「生成表彰」，改完模板看不到变化，误以为"模板不生效"
   /* eslint-disable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps -- 模板变更后的受控同步，依赖只取模板相关项 */
   useEffect(() => {
@@ -160,7 +160,6 @@ export function PraiseGenerator({
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } else {
-      // 剪贴板失败要可见（此前静默，用户以为复制成功）
       toast.error('复制失败，请手动选择表彰文本复制');
     }
   };

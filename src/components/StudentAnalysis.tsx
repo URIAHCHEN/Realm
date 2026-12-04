@@ -85,7 +85,6 @@ const listeningBadge = (status: string, score?: number) => (
 
 // KPI 卡片
 function KpiCard({ icon, label, value, sub, tone }: { icon: React.ReactNode; label: string; value: string | number; sub?: string; tone: string }) {
-  // 2026-10-24：多彩渐变方块改为统一品牌风（tone 仅保留签名兼容，不再决定配色）
   void tone;
   return (
     <div className="sa-kpi">
@@ -188,13 +187,6 @@ export function StudentAnalysis({
     return list;
   }, [records, currentClassData, getLessonConfig]);
 
-  /**
-   * 某课次某题型的得分率（用该课次自己的满分作分母）。
-   * 返回 null 的三种情况都表示"没有有效数据"（雷达/趋势/对比会跳过，不按 0 分算）：
-   *  ① 该课次没有此题型；② 该课次满分为 0；③ 该课次的分数未录入（undefined/空串）。
-   * 修复（2026-10-11 用户反馈"最弱项 语篇填词 0%"）：原实现 `(record.scores[qt.id] || 0)`
-   * 会把"未录入"当成"考了 0 分"，导致雷达/趋势出现假 0% 并误判最弱项。
-   */
   const rateOfQt = (record: StudentRecord, qtName: string): number | null => {
     const cfg = getLessonConfig(currentClassData.classId, record.lessonNumber);
     const qt = cfg.questionTypes.find(q => q.name === qtName);
@@ -253,7 +245,7 @@ export function StudentAnalysis({
 
   // 各题型得分率对比：本人 vs 班级平均（都用各课次自己的满分作分母，跨课次取均值）
   // 用途：与雷达图配对 —— 雷达看"形状"，这里看"与班均的具体差距"，并标出 85/60 分档线
-  // 板块得分率对比（2026-10-16 按大类聚合）：本人 vs 班级平均
+  // 板块得分率对比：本人 vs 班级平均
   const qtCompareData = useMemo(() => {
     if (qtNamesWithData.length === 0) return [];
     const classPool = classRecords || [];
@@ -275,7 +267,7 @@ export function StudentAnalysis({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [qtNamesWithData, records, classRecords, currentClassData, getLessonConfig, qtCategoryOverrides]);
 
-  // 能力维度雷达（2026-10-16：按大题型板块归类 —— 轴=语法/词汇/阅读/听说/写作）
+  // 能力维度雷达
   const radarData = useMemo(() => {
     if (records.length === 0) return [];
     return categories.map(c => ({
@@ -286,7 +278,6 @@ export function StudentAnalysis({
   }, [records.length, categories]);
 
   // 各题型「得分率」多线趋势（统一换算成百分比，跨课次可比；
-  // 原实现直接画原始分数，题型满分不同会导致曲线误导）
   const qtTrendData = useMemo(() => {
     return records.map(r => {
       const row: Record<string, string | number | null> = { name: `D${r.lessonNumber}` };
@@ -305,7 +296,6 @@ export function StudentAnalysis({
 
   // 导出「入门测趋势」为 PNG，文件名带学生姓名，便于直接发给家长
   // 入门测趋势导出：走独立导出模板（离屏渲染），不再直接截界面卡片
-  //  —— 原实现会把「导出图片」按钮截进图里，且 truncate 副标题在 html2canvas 下字形被裁（字体异常）
   const handleExportTrend = async () => {
     if (exportingTrend) return;
     setExportingTrend(true);
@@ -348,7 +338,6 @@ export function StudentAnalysis({
   };
 
   // 入门测趋势：口径统一走 lib/lessonStats（班级最高/平均/排名/人数），
-  // 排名格式为「个人名次 / 当次班级人数」。此前用 allRecords（只含该生）当全班记录，
   // 导致排名恒为 1/1 —— 换用 classRecords 后由深模块统一保证正确。
   const entranceTrend = useMemo(() => {
     const pool = classRecords ?? [];

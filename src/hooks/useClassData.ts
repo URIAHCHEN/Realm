@@ -27,7 +27,6 @@ import { toast } from 'sonner';
 const generateId = () => Date.now().toString(36) + Math.random().toString(36).substr(2);
 
 // localStorage 安全写入：配额超限（QuotaExceededError）/隐私模式等场景下
-// 旧实现会抛出未捕获异常并静默丢失本次数据；这里统一捕获并仅提示一次，
 // 提示用户导出备份，避免长时间录入后才发现数据没存上。
 let storageWarned = false;
 function safeSet(key: string, value: string) {
@@ -94,7 +93,7 @@ const defaultAppConfig: AppConfig = {
   defaultListeningOptions: [...DEFAULT_LISTENING_OPTIONS],
   defaultClassPerformanceOptions: [...DEFAULT_CLASS_PERFORMANCE_OPTIONS],
   defaultOptionsVersion: DEFAULT_OPTIONS_VERSION,
-  // 默认私发模板（2026-09 按去 AI 味原则重写）：
+  // 默认私发模板：
   //  · 去掉"跟您同步一下""第一时间"这类模板腔与空话
   //  · 长短句交错，允许口语停顿（破折号、短句）
   //  · 先给具体信息，再给一句判断；不堆形容词
@@ -191,7 +190,7 @@ function computeTotals(
   if (kind === 'leave' || kind === 'absent') {
     return { totalScore: 0, correctRate: 0 };
   }
-  // 调课分两种（2026-10-16 用户口径）：有小测数据＝调入 → 正常计算参与统计；无数据＝调出 → 清零
+  // 调课分两种：有小测数据＝调入 → 正常计算参与统计；无数据＝调出 → 清零
   if (transferDirection({ attendance: attendance ?? '', scores, customValues }, lessonConfig) === 'out') {
     return { totalScore: 0, correctRate: 0 };
   }
@@ -333,12 +332,6 @@ function migrateExcludeFromTotal(all: { [key: string]: Class }): { [key: string]
 // 加载期自愈：把登记表里记录的模板文本写回配置。
 // 场景：某次整体快照覆盖、或旧包缺字段导致配置里的模板是旧的/空的，
 // 而登记表始终保留着"最后一次编辑"的内容与时间戳 → 用更新的那份覆盖回来。
-/**
- * 旧版默认私发模板（2026-10-23 之前的默认值）。
- * 目的：默认话术迭代后，**没被老师改过**的课次模板要跟着升级 ——
- * 否则新话术只在新建课次生效，老班级里永远看不到改进（用户反馈"改了怎么没看见效果"）。
- * 只替换与旧默认逐字相同的模板，任何老师自己改过的一个字都不会被覆盖。
- */
 const LEGACY_DEFAULT_FEEDBACK_TEMPLATES = [
   `【学生昵称】家长好，第【课次】课的情况我写在这儿。
 
@@ -488,13 +481,6 @@ export function useClassData() {
     return Number.isFinite(n) && n > 0 ? n : 1;
   });
 
-  /**
-   * 每个班各自的「当前课次」记忆（2026-10-18 修「在 A 班新增课次，所有班级都多出这一课」）：
-   * 原来课次是全局唯一状态 —— A 班新增第 6 课后再切到 B 班，B 班也显示第 6 课（本班没有这一课 →
-   * 全体学员"本课次没有记录"的空表，且课次列表里凭空多出 6）。
-   * 现在：切换班级时恢复该班上次的课次；没有记忆时优先沿用当前课次（若该班也有这一课，便于跨班对比），
-   * 否则落到该班最新课次。
-   */
   const [lessonByClass, setLessonByClass] = useState<{ [classId: string]: number }>(() => safeParse('currentLessonByClass', {}));
 
   /** 记录/切换课次：只写当前班级的记忆，其他班级不跟随 */
@@ -522,7 +508,6 @@ export function useClassData() {
   });
 
   // 保存到 localStorage
-  // 性能：录入分数时 classes 每次击键都变化，旧实现会即时全量 JSON.stringify
   // 所有班级数据（可达数 MB），造成主线程卡顿。改为 400ms 防抖合并写入，
   // 并在页面隐藏/关闭前立即落盘一次，确保持久性不降级。
   useEffect(() => {
@@ -686,7 +671,7 @@ export function useClassData() {
   }, []);
 
   // 计算学生薄弱项（按板块聚合，得分率口径）
-  // 性能（2026-10-23）：原来每行都 filter 全班记录 + 重算一次班均 → 表格渲染是 O(人数 × 记录数)；
+  // 性能：原来每行都 filter 全班记录 + 重算一次班均 → 表格渲染是 O(人数 × 记录数)；
   // 现在按「课次 + 题型集」缓存班均，失效条件是记录数组换成新引用（任何写入都会换），每课次只算一次。
   const weakStatsCache = useMemo(() => {
     const byKey = new Map<string, ClassStats>();
@@ -947,7 +932,7 @@ export function useClassData() {
 
       const existingIndex = classData.records.findIndex(
         // 必须用上面回退后的 lessonNumber：调用方省略 lessonNumber 时，
-        // 用 record.lessonNumber(undefined) 会匹配不到已有记录 → 同人同课重复新建（2026-10-17 修正）
+        // 用 record.lessonNumber(undefined) 会匹配不到已有记录 → 同人同课重复新建
         r => r.studentName === record.studentName && r.lessonNumber === lessonNumber
       );
 
@@ -1029,7 +1014,6 @@ export function useClassData() {
       // 分数、自定义值或考勤变化：统一口径重算总分/正确率与排名（请假→总分清零，恢复出勤→重新计入）
       if (field === 'scores' || field === 'customValues' || field === 'attendance') {
         const record = newRecords[recordIndex];
-        // 关键：用记录自身所属课次的配置重算（原实现固定取当前课次，跨课次更新会算错）
         const lesson = record.lessonNumber || currentLessonNumber;
         const lessonConfig =
           classData.lessonConfigs[lesson.toString()] ||

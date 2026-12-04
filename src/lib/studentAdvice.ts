@@ -1,4 +1,3 @@
-// 学习建议 · 家长版（精简三句式）—— 2026-10-09
 //
 // 背景：个人报告的「学习建议」是五段式（整体/逐题型/考勤/作业/课后/轨迹），全文 400-600 字，
 // 直接复制发家长太长。这里把同一批话术池**按句子抽取重组**成一段可直接粘贴的精简版：
@@ -83,7 +82,7 @@ export function buildCondensedAdvice(
 
   // ③ 状态句：只报异常（考勤 → 作业 → 课后 → 轨迹，取最靠前的异常）；全好则一句概括
   // 出勤率走统一口径（attendanceRateOf：调课/unknown 不计入分母），
-  // 否则同一学生在报告与建议里会算出两个出勤率（2026-10-17 修正）
+  // 否则同一学生在报告与建议里会算出两个出勤率
   const attRate = studentRecords.length > 0
     ? attendanceRateOf(studentRecords.map(r => r.attendance)) / 100
     : 1;

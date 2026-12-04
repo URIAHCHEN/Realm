@@ -27,7 +27,7 @@ returns boolean language sql stable security definer set search_path = public as
   select exists (select 1 from app_members m where m.scope = p_scope and m.user_id = p_uid and m.is_admin);
 $$;
 
--- 3) app_state：读=任意登录用户；写=仅名册内成员（服务端权威）
+-- 学情快照仅向所属团队成员开放。
 alter table app_state enable row level security;
 
 drop policy if exists "Allow read"   on app_state;
@@ -37,8 +37,11 @@ drop policy if exists "auth read"    on app_state;
 drop policy if exists "auth insert"  on app_state;
 drop policy if exists "auth update"  on app_state;
 
+drop policy if exists "state_read" on app_state;
+drop policy if exists "state_write" on app_state;
+drop policy if exists "state_update" on app_state;
 create policy "state_read" on app_state
-  for select using (auth.role() = 'authenticated');
+  for select to authenticated using (is_team_member(id, auth.uid()));
 
 create policy "state_write" on app_state
   for insert with check (auth.role() = 'authenticated' and is_team_member(id, auth.uid()));
@@ -55,9 +58,9 @@ drop policy if exists "members_insert" on app_members;
 drop policy if exists "members_update" on app_members;
 drop policy if exists "members_delete" on app_members;
 
--- 读：登录用户可读名册（客户端据此判断自己是否成员/管理员）
+-- 成员查看本人条目，管理员查看所属团队名册。
 create policy "members_select" on app_members
-  for select using (auth.role() = 'authenticated');
+  for select to authenticated using (user_id = auth.uid() or is_team_admin(scope, auth.uid()));
 
 -- 插入：三种合法情形
 --   (a) 首个账号自举：该 scope 还没有任何成员时，把自己插为 admin
@@ -79,5 +82,4 @@ create policy "members_update" on app_members
 create policy "members_delete" on app_members
   for delete using (is_team_admin(scope, auth.uid()));
 
--- 完成。之后：任何登录用户可只读；第一个注册账号自动成为管理员，
 -- 由管理员在“同步中心 → 成员管理”里按用户ID添加可写成员。

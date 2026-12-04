@@ -45,13 +45,17 @@ export async function ensureSelfMembership(scope: string): Promise<RosterResult<
     }
     // 2) 名册是否为空 → 首个账号自举为管理员
     const any = await fetch(url(`?scope=eq.${encodeURIComponent(scope)}&select=user_id&limit=1`), { headers: headers() });
-    const anyRows = any.ok ? await any.json() : [];
+    if (!any.ok) return { ok: false, message: await msgFrom(any) };
+    const anyRows = await any.json();
     if (Array.isArray(anyRows) && anyRows.length === 0) {
       const ins = await fetch(url(''), {
         method: 'POST',
         headers: headers({ Prefer: 'return=representation' }),
         body: JSON.stringify({ scope, user_id: me.user_id, email: me.email, is_admin: true }),
       });
+      if (ins.status === 403) {
+        return { ok: true, data: { member: false, admin: false }, message: '等待管理员加入成员名单' };
+      }
       if (!ins.ok) return { ok: false, message: await msgFrom(ins) };
       return { ok: true, data: { member: true, admin: true }, message: '已将首个账号设为管理员' };
     }

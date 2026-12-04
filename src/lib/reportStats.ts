@@ -91,7 +91,7 @@ export function computeStudentReportStats(
     const totalLessons = studentRecords.length;
     // 成绩类指标只统计「实际参与评估」的课次（请假/缺勤/调出不计入）：
     // 与班级口径（computeClassReportStats 用 isQuizAssessed 过滤）保持一致，
-    // 否则一次请假就会把个人均分与题型均分拉成 0 分点（2026-10-17 修正）。
+    // 否则一次请假就会把个人均分与题型均分拉成 0 分点。
     const scoredBase = studentRecords.filter(r => isReportAssessed(r, lessonConfigs[r.lessonNumber]));
     const avgScore = scoredBase.length > 0
       ? scoredBase.reduce((sum, r) => sum + r.totalScore, 0) / scoredBase.length
@@ -100,7 +100,7 @@ export function computeStudentReportStats(
     const minScore = scoredBase.length > 0 ? Math.min(...scoredBase.map(r => r.totalScore)) : 0;
     
     // 题型按「名称」归并：同一题型在不同课次各有独立 id，按 id 聚合会重复展示，
-    // 并把板块分母重复累加（2026-10-25 修复，见 lib/questionTypeStats）。
+    // 并把板块分母重复累加。
     // 附加项（口语等）由 collectQuestionTypeStats 内部按 excludeFromTotal 排除。
     const avgQuestionTypeScores = collectQuestionTypeStats(scoredBase, lessonConfigs);
 
@@ -124,7 +124,7 @@ export function computeStudentReportStats(
     // 修复 P0 —— 原 excellent 与 good 同为 tone==='good'，ReportViews 把四档相加当分母
     // → excellentRate 恒 ≤0.5，永远达不到话术阈值，每个学生都收到负面作业反馈。
     // 现映射：good→excellent、info→good、warn→average、bad→poor（互斥、分母不重计）。
-    // 只统计非请假/缺勤课次：请假课次的作业状态是残留值，计入会拉偏优秀率（2026-10-17 修正）
+    // 只统计非请假/缺勤课次：请假课次的作业状态是残留值，计入会拉偏优秀率
     const hwPool = studentRecords.filter(r => !isAbsentRecord(r));
     const homeworkStats = {
       excellent: hwPool.filter(r => optionToneLevel(r.homeworkStatus) === 'good').length,
@@ -215,7 +215,7 @@ export function computeClassReportStats(
       hwTotal: hwRecords.length,
       /** 质量类统计的分母：填过课堂练习或课后任务的记录数（去重） */
       qualityTotal: qualityPool.length,
-      // 四档必须互斥（2026-10-17 修正）：
+      // 四档必须互斥：
       // excellent = 作业或课后任务任一为 good；其余三档只在 hwRecords 内取，
       // 且排除已计入 excellent 的记录——否则同一条记录会同时落进两档。
       excellent: qualityPool.filter(r =>

@@ -86,13 +86,6 @@ const attendanceEmoji = (status: string): string => {
   return status;
 };
 
-/**
- * SVG 胶囊（2026-10-16）：导出图里「字和语义色贴不齐」的根治方案。
- * 原因：html2canvas 对 inline-block/table-cell 的 HTML 文本基线测量有固有缺陷 —— 文字整体贴底，
- * 且 height/line-height/padding/vertical-align 各种组合都无效（已用对照实验验证 6 种写法）。
- * 方案：胶囊改用内联 <svg>（圆角矩形 + dominant-baseline:central 居中文字），
- * html2canvas 会把整段 SVG 交给浏览器栅格化 → 与页面所见完全一致；文字宽度用 canvas 真实度量。
- */
 function svgPill(text: string, fg: string, bg: string, border: string, fontSize = 12.5, height = 24): string {
   let w = 96;
   try {
@@ -158,9 +151,7 @@ function esc(v: unknown): string {
 
 // 统一规格的分数徽章：固定宽度保证所有列整齐
 function scoreBadge(pct: number, score: string | number, color?: string, dark = false): string {
-  // 2026-10-08：对齐"经典公示表"样式 —— 分数用**浅色底 + 深色字**（不是浅字），
   // 底色按档位：≥85 浅绿 / ≥70 浅蓝 / ≥60 浅黄 / <70 浅红，保证扫一眼就能定位弱项。
-  // 2026-10-09：改为「固定尺寸块级 + 行高居中」——html2canvas 渲染 inline-flex 时
   // 宽度/居中测量有缺陷，导出图里各分数底色会横向错位（用户实拍截图确认），
   // 固定 48×26 的块级徽章在截图与浏览器里完全一致。
   const tone = color || heat(pct);
@@ -183,7 +174,7 @@ export function buildPublicityHTML(
   oralRating?: OralRatingConfig
 ): string {
   const p = PALETTES[style] || PALETTES.gradient;
-  // 公示只列「当次在课且参与小测」的学员：请假/缺勤不列；调课-调出（无分）不列，调课-调入（有分）正常上榜（2026-10-16）
+  // 公示只列「当次在课且参与小测」的学员：请假/缺勤不列；调课-调出（无分）不列，调课-调入（有分）正常上榜
   const quizConfig = { questionTypes, customFields };
   const sorted = records.filter(r => isRecordedQuiz(r, quizConfig)).sort((a, b) => b.totalScore - a.totalScore);
   const fullScore =
@@ -249,7 +240,6 @@ export function buildPublicityHTML(
   // 统一单元格样式：全居中、固定行高、底部细分隔线；溢出裁剪，保证固定列宽不错位
   const td = 'padding:9px 8px;border-bottom:1px solid ' + p.rowBorder + ';text-align:center;vertical-align:middle;overflow:hidden;text-overflow:ellipsis;';
   // 三态列（考勤/课堂练习/课后任务）：v3「照搬学情表」—— 语义色圆胶囊（与表内 optionTone 同一份配色），
-  // 不再用整格方底（用户反馈"红色方格突兀、要圆一些"）。深色导出样式用对应浅色系。
   const isDarkStyle = style === 'dark';
   const PILL_TONES: Record<string, { fg: string; bg: string; border: string }> = isDarkStyle ? {
     good: { fg: '#6ee7b7', bg: 'rgba(16,185,129,0.15)', border: 'rgba(16,185,129,0.38)' },
@@ -259,7 +249,6 @@ export function buildPublicityHTML(
     muted: { fg: '#cbd5e1', bg: 'rgba(255,255,255,0.07)', border: 'rgba(255,255,255,0.16)' },
   } : {};
   /** 语义圆胶囊：toneValue 决定配色（与学情表 optionTone 同为关键词判定），display 为展示文本 */
-  // 2026-10-16：改用 SVG 胶囊（见 svgPill 注释）—— HTML 版本的文字基线在导出时贴底，CSS 层面无法修
   const statePill = (toneValue: string, display: string): string => {
     const level = optionToneLevel(toneValue);
     const t = isDarkStyle ? PILL_TONES[level] : optionTone(toneValue);
@@ -275,7 +264,7 @@ export function buildPublicityHTML(
     const rankVal: number | string = rankSnap.rankById.get(r.id) ?? '-';
     // 正确率：<80 红色，≥80 绿色
     const rateColor = ratePct < 80 ? '#dc2626' : (style === 'dark' ? p.text : '#16a34a');
-    // 调课显示替换（2026-10-16）：按调入/调出规则展示「调入 ↩️ / 调出 ➡️」，配色沿用调课语义色
+    // 调课显示替换：按调入/调出规则展示「调入 ↩️ / 调出 ➡️」，配色沿用调课语义色
     const attPill = attendanceKind(r.attendance) === 'transfer'
       ? statePill(r.attendance || '', transferDisplayLabel(r, quizConfig))
       : statePill(r.attendance || '', attendanceEmoji(r.attendance));
@@ -332,7 +321,6 @@ export function buildPublicityHTML(
     </tr>`;
 
   // 固定列宽：保证任何数据量下列对齐一致。
-  // 2026-10-09：成长轨迹列 96 → 136 —— 四个季节 chip（4×28px）此前会被列宽裁掉/挤出错位，
   // 且表头宽度曾与 colgroup 不一致（100 vs 96）；现在表头与 colgroup 同源，不会再错。
   const baseCols = [96, 132, 100, 100, 104];
   // 附加项（口语等）比小测题型多一行档位徽章 → 列宽给足，避免挤压换行

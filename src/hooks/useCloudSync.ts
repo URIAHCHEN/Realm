@@ -164,7 +164,6 @@ export function useCloudSync({ snapshot, onImport, enabled, sessionKey, canWrite
       // 落地后的本地快照与云端那份并不等值 —— 因此这里只标记"等待落地哈希"，
       // 由下面的 effect 在本地下一次渲染时记录真实哈希：
       //   ① 避免每次拉取后本地永远"看起来脏"→ 假冲突 + 无意义往返；
-      //   ② 也让抑制标记不会吃掉用户随后的一次真实编辑（原实现会）。
       pendingImportHash.current = true;
       onImport(cloud.snapshot);
       const meta = { lastPushedAt: Date.now(), lastPushedHash: cloud.hash };
@@ -376,7 +375,7 @@ export function useCloudSync({ snapshot, onImport, enabled, sessionKey, canWrite
     try {
       const item = makePendingVersion(snapshotRef.current, ACTOR_OR_SELF(), note);
       // 多人同时提交时「读队列 → 合并 → 整体写回」会互相覆盖（后到者把先到者的条目冲掉）。
-      // 改为条件写：写失败（hash 变了）就重新取最新队列再合并，最多 3 轮（2026-10-17）
+      // 改为条件写：写失败（hash 变了）就重新取最新队列再合并，最多 3 轮
       let merged: import('@/lib/pendingReview').PendingVersion[] | null = null;
       let failReason: 'conflict' | 'missing' | 'auth' | '' = '';
       for (let attempt = 0; attempt < 3 && !merged; attempt++) {

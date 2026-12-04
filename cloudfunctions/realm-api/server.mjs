@@ -1,15 +1,3 @@
-// Realm 学情系统 · CloudBase 边缘服务
-//
-// 单函数同时承担三件事：
-//   1) 静态资源：把构建产物 dist/ 直接对外提供（替代静态托管入口）
-//   2) 鉴权：/api/auth/v1/* 兼容前端既有的 GoTrue 调用形态（邮箱 + 口令）
-//   3) 数据：/api/rest/v1/* 校验登录态与成员权限后，转发到 CloudBase PG 的 PostgREST 网关
-//
-// 设计约束：
-//   · 浏览器永远拿不到数据库密钥；service_role 的 API Key 只存在于函数环境变量里
-//   · 函数不直连数据库（不建 TCP 连接、不用 pg 驱动），一律走官方网关 /v1/rdb/rest
-//   · 全部逻辑无第三方依赖，Node 20 内置能力足够（crypto / fetch / fs）
-
 import http from 'node:http'
 import { createHmac, randomBytes, scryptSync, timingSafeEqual, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -23,7 +11,9 @@ const ENV_ID = process.env.TCB_ENV_ID || ''
 const API_KEY = process.env.TCB_API_KEY || ''
 const ESSAY_OPENAI_KEY = process.env.REALM_ESSAY_OPENAI_KEY || ''
 const ESSAY_MODEL = process.env.REALM_ESSAY_MODEL || ''
-const ESSAY_SCOPE = process.env.REALM_ESSAY_SCOPE || 'main'
+const DEFAULT_SCOPE = process.env.REALM_DEFAULT_SCOPE || 'main'
+const BOOTSTRAP_USER_ID = process.env.REALM_BOOTSTRAP_USER_ID || ''
+const ESSAY_SCOPE = process.env.REALM_ESSAY_SCOPE || DEFAULT_SCOPE
 const ESSAY_MAX_BODY = 4 * 1024 * 1024
 const essayRequests = new Set()
 const JWT_SECRET = process.env.JWT_SECRET || ''
@@ -104,7 +94,7 @@ function hashPassword(password) {
 
 /** 无邮件服务时的找回密码：管理员生成 8 位短码，10 分钟一个时间桶，接受当前与上一桶 */
 function resetCode(email, bucket) {
-  return createHmac('sha256', JWT_SECRET || 'realm-reset')
+  return createHmac('sha256', JWT_SECRET)
     .update(`reset|${email}|${bucket}`)
     .digest('hex')
     .slice(0, 8)
@@ -179,30 +169,6 @@ async function listMembers(scope) {
   return r.data
 }
 
-/**
- * 写权限判定（与迁移前 Supabase 的 RLS 语义保持一致）：
- *   · 该 scope 还没有任何成员 → 允许（首个账号自举为管理员）
- *   · 调用者在该 scope 是管理员 → 允许
- *   · needAdmin=true 时要求管理员，否则只要求是成员
- */
-async function canWrite(scope, uid, needAdmin) {
-  if (!scope || !uid) return { ok: false, reason: '缺少范围或身份' }
-  const members = await listMembers(scope)
-  if (members.length === 0) return { ok: true, bootstrap: true }
-  const mine = members.find((m) => m.user_id === uid)
-  if (!mine) return { ok: false, reason: '尚未被加入可写名单' }
-  if (needAdmin && !mine.is_admin) return { ok: false, reason: '需要管理员权限' }
-  return { ok: true }
-}
-
-// 从查询串里取 `field=eq.value`
-function eqValue(search, field) {
-  const m = new RegExp(`[?&]${field}=eq\\.([^&]*)`).exec(search)
-  return m ? decodeURIComponent(m[1]) : ''
-}
-
-// ---------- 鉴权接口（兼容 GoTrue 形态） ----------
-
 async function issueSession(user) {
   const now = Math.floor(Date.now() / 1000)
   const expires_at = now + ACCESS_TTL
@@ -214,7 +180,7 @@ async function issueSession(user) {
     headers: { Prefer: 'return=minimal' },
     body: JSON.stringify({ refresh_token, user_id: user.id, expires_at: refreshExp }),
   })
-  if (!ins.ok) throw new Error(`会话写入失败: ${ins.text.slice(0, 200)}`)
+  if (!ins.ok) throw new Error('SESSION_WRITE_FAILED')
   return {
     access_token,
     refresh_token,
@@ -225,7 +191,9 @@ async function issueSession(user) {
 }
 
 async function handleAuth(req, res, pathname, search) {
-  // 注册
+  if (req.method !== 'POST') return sendJson(res, 405, { error_description: 'method not allowed' })
+  if (!ENV_ID || !API_KEY || !JWT_SECRET) return sendJson(res, 503, { error_description: 'service unavailable' })
+
   if (pathname.endsWith('/signup')) {
     const body = await jsonBody(req)
     if (!body) return sendJson(res, 400, { error_description: '请求体格式错误' })
@@ -308,13 +276,16 @@ async function handleAuth(req, res, pathname, search) {
     const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')
     const auth = verifyToken(token)
     if (!auth) return sendJson(res, 401, { error_description: 'unauthorized' })
-    const scope = String(body.scope || 'main')
-    const gate = await canWrite(scope, auth.sub, true)
-    if (!gate.ok) return sendJson(res, 403, { error_description: gate.reason })
+    const members = await listMembers(DEFAULT_SCOPE)
+    if (!members.some(member => member.user_id === auth.sub && member.is_admin)) {
+      return sendJson(res, 403, { error_description: '需要管理员权限' })
+    }
     const email = String(body.email || '').trim().toLowerCase()
     const u = await pg(`/app_users?email=eq.${encodeURIComponent(email)}&select=id,email`)
     const user = Array.isArray(u.data) ? u.data[0] : null
-    if (!user) return sendJson(res, 404, { error_description: '该邮箱尚未注册' })
+    if (!user || !members.some(member => member.user_id === user.id)) {
+      return sendJson(res, 404, { error_description: '该邮箱不在成员名单中' })
+    }
     const bucket = Math.floor(Date.now() / 600000)
     return sendJson(res, 200, { email, code: resetCode(email, bucket), expires_in: 1200 })
   }
@@ -348,66 +319,83 @@ async function handleAuth(req, res, pathname, search) {
 
 // ---------- 数据接口（校验后转发 PostgREST） ----------
 
-async function handleRest(req, res, restPath, search, method) {
-  const table = restPath.replace(/^\/+/, '').split('/')[0]
-  if (!['app_state', 'app_members'].includes(table)) {
-    return sendJson(res, 404, { message: `table '${table}' not exposed` })
-  }
+const REST_RULES = {
+  app_state: {
+    scope: 'id',
+    fields: ['id', 'data', 'snapshot_hash', 'updated_at'],
+    filters: ['id', 'snapshot_hash', 'updated_at'],
+  },
+  app_members: {
+    scope: 'scope',
+    fields: ['scope', 'user_id', 'email', 'is_admin', 'created_at'],
+    filters: ['scope', 'user_id'],
+  },
+}
 
+async function handleRest(req, res, table, search, method) {
+  if (!Object.hasOwn(REST_RULES, table)) return sendJson(res, 404, { message: 'not found' })
+  if (!['GET', 'POST', 'PATCH', 'DELETE'].includes(method)) {
+    return sendJson(res, 405, { message: 'method not allowed' })
+  }
   const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')
   const auth = verifyToken(token)
-  if (!auth) {
-    return sendJson(res, 401, { message: 'JWT expired or invalid', code: '401' })
+  if (!auth?.sub) return sendJson(res, 401, { message: 'JWT expired or invalid', code: '401' })
+
+  const rule = REST_RULES[table]
+  const params = new URLSearchParams(search)
+  for (const [key, value] of params) {
+    if (params.getAll(key).length !== 1) return sendJson(res, 400, { message: 'duplicate query field' })
+    const valid = rule.filters.includes(key) ? value.startsWith('eq.') && value.length > 3
+      : key === 'select' ? value.split(',').every(field => rule.fields.includes(field))
+      : key === 'order' ? table === 'app_members' && value === 'created_at.asc'
+      : key === 'limit' ? /^\d{1,3}$/.test(value)
+      : key === 'on_conflict' && table === 'app_state' && method === 'POST' && value === 'id'
+    if (!valid) return sendJson(res, 400, { message: 'unsupported query field' })
   }
 
-  const raw = method === 'GET' || method === 'DELETE' ? '' : await readBody(req)
-  let body = null
-  if (raw) {
-    try {
-      body = JSON.parse(raw)
-    } catch {
-      return sendJson(res, 400, { message: 'invalid json body' })
-    }
+  const row = method === 'POST' || method === 'PATCH' ? await jsonBody(req) : {}
+  if (!row || typeof row !== 'object' || Array.isArray(row) || Object.keys(row).some(key => !rule.fields.includes(key))) {
+    return sendJson(res, 400, { message: 'invalid data fields' })
+  }
+  const filteredScope = params.get(rule.scope)?.slice(3)
+  const rowScope = row[rule.scope]
+  const scope = method === 'POST' ? rowScope : filteredScope
+  if (typeof scope !== 'string' || !scope.trim() || (filteredScope && rowScope !== undefined && filteredScope !== rowScope)) {
+    return sendJson(res, 400, { message: 'valid scope required' })
+  }
+  if (method === 'PATCH' && (row[rule.scope] !== undefined || row.user_id !== undefined)) {
+    return sendJson(res, 400, { message: 'row identity cannot be changed' })
   }
 
-  if (method !== 'GET') {
-    if (Array.isArray(body)) return sendJson(res, 400, { message: 'batch writes are not supported' })
-    const row = body || {}
-    const field = table === 'app_state' ? 'id' : 'scope'
-    const filters = new URLSearchParams(search).getAll(field)
-    if (filters.length > 1 || (filters.length === 1 && !filters[0].startsWith('eq.'))) {
-      return sendJson(res, 400, { message: 'invalid scope filter' })
+  const members = await listMembers(scope)
+  const mine = members.find(member => member.user_id === auth.sub)
+  const targetUid = params.get('user_id')?.slice(3)
+  if (table === 'app_members' && method === 'GET' && !mine?.is_admin) {
+    if (targetUid !== auth.sub || !mine) return sendJson(res, 200, [])
+  } else if (table === 'app_members' && method !== 'GET') {
+    const bootstrap = method === 'POST' && members.length === 0 && scope === DEFAULT_SCOPE
+      && auth.sub === BOOTSTRAP_USER_ID && row.user_id === auth.sub && row.is_admin === true
+    if ((!mine?.is_admin && !bootstrap) || (['PATCH', 'DELETE'].includes(method) && !targetUid)) {
+      return sendJson(res, 403, { message: 'member administration denied', code: '42501' })
     }
-    const filteredScope = filters.length ? filters[0].slice(3) : ''
-    if (filteredScope && row[field] != null && String(row[field]) !== filteredScope) {
-      return sendJson(res, 400, { message: 'scope cannot be changed' })
-    }
-    if ((method === 'PATCH' || method === 'DELETE') && !filteredScope) {
-      return sendJson(res, 400, { message: 'scope filter required' })
-    }
-    if (table === 'app_state') {
-      const scope = eqValue(search, 'id') || String(row.id || '')
-      const gate = await canWrite(scope, auth.sub, false)
-      if (!gate.ok) {
-        return sendJson(res, 403, { message: `row-level security: ${gate.reason}`, code: '42501' })
-      }
-    } else {
-      const scope = eqValue(search, 'scope') || String(row.scope || '')
-      // 新增成员 / 改权限 / 移除成员：要求管理员；名册为空时允许首个账号自举
-      const gate = await canWrite(scope, auth.sub, true)
-      if (!gate.ok) {
-        return sendJson(res, 403, { message: `row-level security: ${gate.reason}`, code: '42501' })
-      }
-    }
+  } else if (!mine) {
+    if (method === 'GET') return sendJson(res, 200, [])
+    return sendJson(res, 403, { message: 'scope access denied', code: '42501' })
   }
 
-  // 原样转发：查询串、方法、请求体、Prefer（含 return=representation / merge-duplicates）
   const prefer = req.headers.prefer
-  const upstream = await pg(`/${table}${search}`, {
+  const query = params.size ? `?${params.toString()}` : ''
+  const upstream = await pg(`/${table}${query}`, {
     method,
     headers: prefer ? { Prefer: String(prefer) } : {},
-    ...(raw ? { body: raw } : {}),
+    ...(method === 'POST' || method === 'PATCH' ? { body: JSON.stringify(row) } : {}),
   })
+
+  if (!upstream.ok) return sendJson(res, upstream.status, { message: 'database request failed' })
+  if (upstream.status === 204) {
+    res.writeHead(204, { 'Cache-Control': 'no-store' })
+    return res.end()
+  }
 
   const outText = typeof upstream.data === 'string' ? upstream.data : JSON.stringify(upstream.data ?? null)
   res.writeHead(upstream.status, {
@@ -543,14 +531,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/health') {
-      return sendJson(res, 200, {
-        ok: true,
-        dist: existsSync(path.join(DIST, 'index.html')),
-        env: ENV_ID ? 'configured' : 'missing',
-        key: API_KEY ? 'configured' : 'missing',
-        secret: JWT_SECRET ? 'configured' : 'missing',
-        time: new Date().toISOString(),
-      })
+      const dist = existsSync(path.join(DIST, 'index.html'))
+      const ok = Boolean(dist && ENV_ID && API_KEY && JWT_SECRET)
+      return sendJson(res, ok ? 200 : 503, { ok, dist })
     }
 
     if (pathname === '/api/essay/review') return await handleEssayReview(req, res, method)
@@ -560,12 +543,12 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname.startsWith('/api/rest/v1/')) {
-      return await handleRest(req, res, pathname.slice('/api/rest/v1'.length), url.search, method)
+      return await handleRest(req, res, pathname.slice('/api/rest/v1/'.length), url.search, method)
     }
 
     return serveStatic(req, res, pathname)
   } catch (e) {
-    console.error('[realm-api] unhandled', e)
+    console.error('[realm-api] request failed', e instanceof Error ? e.name : 'UnknownError')
     if (res.destroyed) return
     if (!res.headersSent) sendJson(res, 500, { message: 'internal error' })
     else res.end()

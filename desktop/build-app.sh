@@ -1,8 +1,4 @@
 #!/bin/bash
-# 把学情系统打成 macOS 可双击运行的 .app（Electron 壳）
-#
-# 做法：复制 Electron 运行时 → 改名与图标 → 塞入 app 代码与内置 OCR → ad-hoc 签名。
-# 不做公证（未上架 App Store），首次打开若被拦截，右键「打开」即可。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -10,16 +6,13 @@ DESKTOP="$ROOT/desktop"
 OUT="$DESKTOP/out"
 APP_NAME="Lynn Realm"
 APP="$OUT/$APP_NAME.app"
-REMOTE="https://realm.example.invalid"
+REMOTE="${REALM_SITE_URL:?Set REALM_SITE_URL to the deployed HTTPS origin}"
+REMOTE="${REMOTE%/}"
+node -e 'const url = new URL(process.argv[1]); if (url.protocol !== "https:" || url.origin !== process.argv[1]) process.exit(1)' "$REMOTE"
 
-NODE_BIN="$HOME/.workbuddy/binaries/node/versions/22.22.2-6/bin"
-NPX="$NODE_BIN/npx"
-PY="$HOME/.workbuddy/binaries/python/versions/3.13.12/bin/python3"
-PY="$HOME/.workbuddy/binaries/python/versions/3.13.12/bin/python3"
-
-echo "== 1/6 构建前端（写死绝对 API，供离线副本用）"
+echo "== 1/6 构建前端（离线副本）"
 cd "$ROOT"
-VITE_API_BASE="$REMOTE/api" "$NPX" vite build --mode cloudbase --outDir dist-desktop --emptyOutDir >/tmp/desktop-build.log 2>&1
+VITE_API_BASE="$REMOTE/api" npx --no-install vite build --mode cloudbase --outDir dist-desktop --emptyOutDir >/tmp/desktop-build.log 2>&1
 tail -1 /tmp/desktop-build.log
 
 echo "== 2/6 准备 Electron 运行时"
@@ -30,8 +23,7 @@ cp -R "$DESKTOP/node_modules/electron/dist/Electron.app" "$APP"
 echo "== 3/6 改名与图标"
 mv "$APP/Contents/MacOS/Electron" "$APP/Contents/MacOS/LynnRealm"
 PLIST="$APP/Contents/Info.plist"
-# 用 plistlib 改字段：PlistBuddy 对带空格/引号的值（Lynn's Realm）会解析失败
-"$PY" - "$PLIST" "$DESKTOP/icon.icns" <<'PYEOF'
+python3 - "$PLIST" "$DESKTOP/icon.icns" <<'PYEOF'
 import plistlib, sys, shutil, os
 plist_path, icns = sys.argv[1], sys.argv[2]
 with open(plist_path, 'rb') as f:
@@ -39,7 +31,7 @@ with open(plist_path, 'rb') as f:
 data['CFBundleExecutable'] = 'LynnRealm'
 data['CFBundleName'] = 'LynnRealm'
 data['CFBundleDisplayName'] = "Lynn's Realm 学情管理"
-data['CFBundleIdentifier'] = 'cn.xdf.lynn.realm'
+data['CFBundleIdentifier'] = 'app.realm.desktop'
 data['CFBundleShortVersionString'] = '1.0.0'
 data['CFBundleVersion'] = '1'
 data['CFBundleIconFile'] = 'icon.icns'
@@ -54,14 +46,11 @@ echo "== 4/6 放入应用代码与离线副本"
 mkdir -p "$APP/Contents/Resources/app"
 cp "$DESKTOP/main.js" "$DESKTOP/preload.js" "$APP/Contents/Resources/app/"
 cp -R "$ROOT/dist-desktop" "$APP/Contents/Resources/app/dist-desktop"
-cat > "$APP/Contents/Resources/app/package.json" <<'EOF'
-{
-  "name": "realm-desktop",
-  "version": "1.0.0",
-  "private": true,
-  "main": "main.js"
-}
-EOF
+node - "$APP/Contents/Resources/app/package.json" "$REMOTE" <<'NODE'
+const fs = require('node:fs');
+const [, , output, realmSiteUrl] = process.argv;
+fs.writeFileSync(output, JSON.stringify({ name: 'realm-desktop', version: '1.0.0', private: true, main: 'main.js', realmSiteUrl }));
+NODE
 
 echo "== 5/6 放入本地 OCR"
 if [ -x "$ROOT/tools/ocr/ocr" ]; then

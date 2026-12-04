@@ -44,14 +44,6 @@ export function isOralQuestionTypeName(name: string): boolean {
   return /口语|朗读|口头|oral|speaking/i.test(String(name || ''));
 }
 
-/**
- * 一条记录的口语分。
- *
- * 实际数据里口语是**独立题型**（名称多为「口语得分」），分数是百分制原始分，
- * 题型满分段不可靠（实测有把 29 / 93 / 97 填进满分的），因此只取得分、不做折算。
- * 兼容旧数据：若该记录没有口语题型，但「课后任务」栏直接录了分（listeningScore > 0），
- * 也认作口语（Lynn 2026-10-28：有分的课后任务就属于口语）。
- */
 export function oralScoreOf(record: StudentRecord, oralTypeIds?: Set<string>): number | null {
   const scores = record.scores || {};
   const hits = Object.entries(scores)
@@ -103,7 +95,6 @@ export function aggregateStudent(
   const hwRows = own.filter(r => String(r.homeworkStatus || '').trim());
   const hwDone = hwRows.filter(r => isDone(String(r.homeworkStatus))).length;
 
-  // 口语：优先取「口语得分」题型（真实数据都在这里），再兼容课后任务栏直接录的分
   const oralScores = own
     .map(r => oralScoreOf(r, oralTypeIds))
     .filter((value): value is number => value !== null);

@@ -112,11 +112,11 @@ export function DocSyncPanel({
         setChosenLesson(undefined);
         // 异常提示改为常驻横幅：导入后是要"照着核对"的，toast 一闪而过等于没有
         setParseNotices(result.errors);
-        // 新题型未归类提示（2026-10-16）：导入的分数列里规则命不中的，请登记人当场选板块
+        // 新题型未归类提示：导入的分数列里规则命不中的，请登记人当场选板块
         setUnclassifiedQts(unclassifiedNames((result.scoreColumns || []).map(c => c.name), qtCategoryOverrides));
       }
     } catch (e) {
-      // 解析/导入抛错必须有可见反馈，否则点完没反应（2026-10-17 补）
+      // 解析/导入抛错必须有可见反馈，否则点完没反应
       toast.error('导入失败：' + (e instanceof Error ? e.message : String(e)));
       setParseNotices([e instanceof Error ? e.message : String(e)]);
     } finally {

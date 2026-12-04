@@ -159,7 +159,6 @@ function App() {
   }, [activeTab, currentClassId]);
   // 伴学萌宠：独立快照（localStorage `petData`），与学情主数据互不覆盖
   const [petSnapshot, setPetSnapshot] = useState<PetSnapshot>(() => loadPetSnapshot());
-  // 2026-10-24：校内成绩并入「学情报告」、反馈素材并入「反馈生成」，用二级切换保持独立视图
   const [reportView, setReportView] = useState<'report' | 'school' | 'quarter'>('report');
   const [feedbackView, setFeedbackView] = useState<'generate' | 'library'>('generate');
   // 提前取出布尔值，避免在三元分支内比较被 TS 收窄成单一字面量
@@ -185,8 +184,6 @@ function App() {
     pet: petSnapshot,
   }), [appConfig, classes, nicknames, schoolScores, petSnapshot]);
 
-  // 自动版本快照（2026-10-11）：普通录入/导入/名单变更此前完全不记版本
-  //（用户反馈"新增了一个课次的记录但版本历史没有丝毫变化"）→ 补一条 debounce 自动记账
   const autoVersionTimer = useRef<number | null>(null);
   const suppressAutoVersionRef = useRef(false);   // 云同步拉取落地时跳过（不是本机编辑）
   const cloudSync = useCloudSync({
@@ -318,7 +315,6 @@ function App() {
     });
 
     setCurrentClassId(classId);
-    // 2026-10-18：课次记忆写到「目标班」（setCurrentClassId 是异步的，直接调 setCurrentLessonNumber 会记到旧班）
     setCurrentLessonFor(classId, lessonNumber);
     const typeCount = Object.keys(qtIdByColumn).length;
     toast.success(
@@ -336,8 +332,7 @@ function App() {
     const lesson = currentLessonNumber;
     const snap = deleteLesson(classId, lesson);
     if (snap.records.length === 0 && !snap.config) { toast.info('本课还没有可删除的记录或配置'); return; }
-    // 关键（2026-10-11）：同时把「当前课次」切到剩余课次 —— 课次列表 = 记录课次 ∪ 当前课次，
-    // 不切换的话被删除的课次会以"当前课次"身份继续挂在列表里（用户反馈"删了但列表还有"）
+    // 关键：同时把「当前课次」切到剩余课次 —— 课次列表 = 记录课次 ∪ 当前课次，
     const remainingLessons = [...new Set((currentClass?.records || []).filter(r => r.lessonNumber !== lesson).map(r => r.lessonNumber))].sort((a, b) => a - b);
     const fallback = remainingLessons.filter(n => n < lesson).pop() ?? remainingLessons[0] ?? 1;
     setCurrentLessonNumber(fallback);
@@ -449,7 +444,7 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [syncSnapshot]);
 
-  // 题型大类归类（2026-10-16）：登记人为新题型指定归属板块，报告按大类统计
+  // 题型大类归类：登记人为新题型指定归属板块，报告按大类统计
   const handleSaveQtCategory = useCallback((name: string, categoryKey: string) => {
     updateAppConfig({ qtCategoryOverrides: { ...(appConfig.qtCategoryOverrides || {}), [name]: categoryKey } });
   }, [updateAppConfig, appConfig.qtCategoryOverrides]);
@@ -469,7 +464,7 @@ function App() {
     return { ...fromConfigs, ...(appConfig.qtCategoryOverrides || {}) };
   }, [classes, appConfig.qtCategoryOverrides]);
 
-  // 未归类题型巡检（2026-10-24）：全课次扫一遍，报告页给出提示并可直接去归类
+  // 未归类题型巡检：全课次扫一遍，报告页给出提示并可直接去归类
   const unclassifiedByLesson = useMemo(() => {
     const cls = classes[currentClassId || ''];
     if (!cls) return [] as { lesson: number; names: string[] }[];
@@ -486,7 +481,7 @@ function App() {
 
   // 获取当前数据
   // memo 化：getCurrentLessonRecords()/getAllLessons() 每次都返回新数组，
-  // 直接放在渲染体里会让下游 memo 组件每次都重渲染（2026-10-17 优化）。
+  // 直接放在渲染体里会让下游 memo 组件每次都重渲染。
   // 必须在「未登录提前 return」之前声明——否则登录态切换时 Hook 数量变化会崩。
   const currentRecords = useMemo(() => getCurrentLessonRecords(), [getCurrentLessonRecords]);
   const allLessons = useMemo(() => getAllLessons(), [getAllLessons]);
@@ -566,7 +561,6 @@ function App() {
           studentName,
           lessonNumber: currentLessonNumber,
           // 只建"空记录"：考勤/课堂表现/作业/课后任务一律留空由老师填。
-          // （原实现写入 按时出勤/圆满完成/具体分数 三个 v1 废弃值，
           //   在下拉里表现为"看得见却选不中"的幽灵值）
           listeningScore: 0,
           scores: {},
@@ -809,7 +803,6 @@ function App() {
       await downloadExcel(workbook, filename);
       toast.success('数据已导出为Excel！');
     } catch (e) {
-      // 表名非法 / 数据异常时不能静默失败（此前无 catch，点击后无任何反应）
       toast.error('导出失败：' + (e instanceof Error ? e.message : String(e)));
     }
   };
@@ -890,7 +883,7 @@ function App() {
   };
 
   // 处理查看学生分析
-  // 行悬停快捷操作：复制该生本课私发反馈（2026-10-24）
+  // 行悬停快捷操作：复制该生本课私发反馈
   const handleCopyStudentFeedback = async (studentName: string) => {
     const cls = classes[currentClassId || ''];
     if (!cls) return;

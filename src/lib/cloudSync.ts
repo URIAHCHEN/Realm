@@ -188,7 +188,7 @@ interface CloudRow {
 async function backendFetch(url: string, init: RequestInit): Promise<Response> {
   try {
     // 注意：这里必须用原生 fetch，不能调自身（否则递归）
-    // 加超时（2026-10-17）：弱网下请求悬挂会让 pushInFlight 永不复位 →
+    // 加超时：弱网下请求悬挂会让 pushInFlight 永不复位 →
     // 后续所有推送被静默吞掉，表现为「改动一直不上云」。
     const signal = init.signal ?? (typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal
       ? AbortSignal.timeout(15_000)
@@ -207,8 +207,11 @@ async function backendFetch(url: string, init: RequestInit): Promise<Response> {
 }
 
 function apiHeaders(config: CloudSyncConfig, extra: Record<string, string> = {}) {
-  // 优先携带登录用户的 JWT（RLS 收紧后 anon 将无法读写），未登录回退 anon key
-  const bearer = getAccessToken() ?? config.supabaseKey.trim();
+  const baseUrl = globalThis.location?.href ?? 'http://localhost/';
+  const backendUrl = new URL(normalizeUrl(BUILD_SUPABASE_URL), baseUrl);
+  const selectedUrl = new URL(normalizeUrl(config.supabaseUrl), baseUrl);
+  const bearer = (hasBundledBackend() && backendUrl.href === selectedUrl.href ? getAccessToken() : null)
+    ?? config.supabaseKey.trim();
   return {
     apikey: config.supabaseKey.trim(),
     Authorization: `Bearer ${bearer}`,
@@ -227,7 +230,7 @@ export interface CloudState {
   updatedAt: string;
 }
 
-// 浅校验 / 归一化云端快照（2026-10-17）：
+// 浅校验 / 归一化云端快照：
 // 云端数据可能来自旧版本或被手工改坏，缺 scores / seasons 等字段会在各 .map/.filter 处崩。
 // 这里只做类型兜底，不改已有值；异常结构直接视为「无快照」。
 function sanitizeSnapshot(raw: unknown): SyncSnapshot | null {
@@ -304,7 +307,7 @@ export async function fetchCloudState(config: CloudSyncConfig): Promise<CloudSta
 
 // 推送本地快照到云端（无条件 upsert）
 // @deprecated 多端场景请用 pushSnapshotConditional —— 这里的 upsert 不带条件，会覆盖他端改动。
-// 目前保留仅供脚本/排障使用，业务代码不再调用（2026-10-17）。
+// 目前保留仅供脚本/排障使用，业务代码不再调用。
 export async function pushSnapshot(config: CloudSyncConfig, snapshot: SyncSnapshot): Promise<CloudState> {
   await ensureFreshToken();
   const hash = hashSnapshot(snapshot);
@@ -332,9 +335,8 @@ export async function pushSnapshot(config: CloudSyncConfig, snapshot: SyncSnapsh
   };
 }
 
-// ============ 条件推送（真正的 CAS，2026-10-17） ============
+// ============ 条件推送 ============
 //
-// 原实现是「先 fetch 比对 hash → 再 upsert」的 check-then-act：
 // 两个设备在 fetch 与 push 之间的几毫秒里同时写入，后到者会静默覆盖先到者。
 // 现在改为在**写请求本身**带条件（PostgREST filter），由数据库保证原子性：
 //   · 云端已有行 + 已知基线 hash → PATCH ?id=eq.<id>&snapshot_hash=eq.<base>
@@ -457,11 +459,11 @@ export async function testConnection(config: CloudSyncConfig): Promise<{ ok: boo
   await ensureFreshToken().catch(() => null);
   const signedIn = !!getCachedSession()?.access_token;
   try {
-    const res = await backendFetch(restUrl(config, '?select=id&limit=1'), {
+    const res = await backendFetch(restUrl(config, `?id=eq.${encodeURIComponent(getStateId(config))}&select=id&limit=1`), {
       headers: apiHeaders(config),
     });
     if (res.ok) {
-      return { ok: true, message: signedIn ? '连接成功，数据表就绪 ✅' : '连接成功（当前未登录，仅能读取公开数据）' };
+      return { ok: true, message: signedIn ? '连接成功' : '连接成功，请登录后同步' };
     }
     const text = await res.text();
     if (res.status === 401 || res.status === 403) {
@@ -469,89 +471,15 @@ export async function testConnection(config: CloudSyncConfig): Promise<{ ok: boo
         return { ok: false, message: '需要登录后才能读写云端：当前权限策略为「仅登录用户可读写」，请先登录再测试' };
       }
       if (text.includes('row-level security') || text.includes('permission')) {
-        return { ok: false, message: '已登录但无权访问该云端：请确认 RLS 策略已执行到最新版（to authenticated），且你的账号已在成员名单中' };
+        return { ok: false, message: '当前账号无权访问云端，请联系管理员' };
       }
       return { ok: false, message: '登录态已失效，请重新登录后再测试连接' };
     }
     if (text.includes('does not exist')) {
-      return { ok: false, message: '连接成功，但数据表还未创建，请先在 Supabase SQL Editor 执行建表 SQL' };
+      return { ok: false, message: '云端存储尚未就绪，请联系管理员' };
     }
     return { ok: false, message: `连接失败（HTTP ${res.status}）` };
   } catch (e) {
     return { ok: false, message: '网络请求失败，请检查 URL 和网络：' + (e instanceof Error ? e.message : String(e)) };
   }
 }
-
-// 建表 SQL（供用户复制到 Supabase SQL Editor 执行一次）
-// 安全模型：登录（Supabase Auth）后才可读写，匿名请求一律拒绝。
-// 幂等：可重复执行；已用过旧「Allow read/insert/update using(true)」版本的库，
-// 重跑一次即可自动收紧（会先 drop 旧策略），无需手工删表。
-export const SETUP_SQL = `-- 学情管理云同步 · 安全版（幂等，可重复执行）
--- 1) 数据表
-create table if not exists app_state (
-  id text primary key,
-  data jsonb not null,
-  snapshot_hash text not null default '',
-  updated_at timestamptz not null default now()
-);
-
-alter table app_state enable row level security;
-
--- 收紧：删除历史开放策略，仅登录用户可读写
-drop policy if exists "Allow read" on app_state;
-drop policy if exists "Allow insert" on app_state;
-drop policy if exists "Allow update" on app_state;
-drop policy if exists "auth read" on app_state;
-drop policy if exists "auth insert" on app_state;
-drop policy if exists "auth update" on app_state;
-
-create policy "auth read" on app_state
-  for select to authenticated using (true);
-create policy "auth insert" on app_state
-  for insert to authenticated with check (true);
-create policy "auth update" on app_state
-  for update to authenticated using (true) with check (true);
-
--- 2) 成员名册（管理员/成员白名单）
-create table if not exists app_members (
-  scope text not null,
-  user_id uuid not null,
-  email text,
-  is_admin boolean not null default false,
-  created_at timestamptz not null default now(),
-  primary key (scope, user_id)
-);
-
-alter table app_members enable row level security;
-
--- 判权辅助函数（SECURITY DEFINER 规避自引用策略递归）
-create or replace function public.is_admin_member(p_scope text)
-returns boolean language sql security definer set search_path = public as $$
-  select exists (select 1 from app_members
-                 where scope = p_scope and user_id = auth.uid() and is_admin);
-$$;
-
-create or replace function public.has_members(p_scope text)
-returns boolean language sql security definer set search_path = public as $$
-  select exists (select 1 from app_members where scope = p_scope);
-$$;
-
-drop policy if exists "members read" on app_members;
-drop policy if exists "members insert" on app_members;
-drop policy if exists "members update" on app_members;
-drop policy if exists "members delete" on app_members;
-
-create policy "members read" on app_members
-  for select to authenticated using (true);
--- 名册为空时首个账号自举为管理员；此后仅管理员可增删改
-create policy "members insert" on app_members
-  for insert to authenticated
-  with check (not public.has_members(scope) or public.is_admin_member(scope));
-create policy "members update" on app_members
-  for update to authenticated
-  using (public.is_admin_member(scope)) with check (public.is_admin_member(scope));
-create policy "members delete" on app_members
-  for delete to authenticated using (public.is_admin_member(scope));
-
--- 3) 建议：账号由团队内部开通，关闭匿名注册
---    项目设置 → Authentication → 关闭 "Allow new users to sign up"（或加邮箱白名单）`;

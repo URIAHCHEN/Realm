@@ -109,7 +109,6 @@ export function Leaderboard({
   const [lessonRange, setLessonRange] = useState<LessonRange>('current');
   const [customStart, setCustomStart] = useState<number>(lessonNumber);
   const [customEnd, setCustomEnd] = useState<number>(lessonNumber);
-  // 切课次后自定义区间跟随当前课次（此前停留在挂载时的课次，导出范围会错）
   useEffect(() => {
     setCustomStart(lessonNumber);
     setCustomEnd(lessonNumber);
@@ -117,7 +116,6 @@ export function Leaderboard({
   const [progressMinLessons, setProgressMinLessons] = useState<number>(2);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const exportMenuRef = useRef<HTMLDivElement>(null);
-  // 导出菜单：点击外部或按 Esc 关闭（此前只能再点一次按钮收起）
   useEffect(() => {
     if (!showExportMenu) return;
     const onDown = (e: MouseEvent) => {
@@ -276,7 +274,6 @@ export function Leaderboard({
         };
       })
       // 用"该生自己的课次数"判断是否够对比，而不是比较数组长度 ——
-      // 原写法在默认的"当前课次"范围下恒为 true，导致全员以 +0 分上榜
       .filter(item => item.lessonCount >= progressMinLessons)
       .sort((a, b) => b.improvement - a.improvement)
       .slice(0, 10);
@@ -447,7 +444,7 @@ export function Leaderboard({
       setTimeout(() => setCopied(false), 2000);
       toast.success('表扬榜已复制！');
     } else {
-      // 剪贴板被拒（非 https / 权限）时必须有反馈（2026-10-17 补）
+      // 剪贴板被拒（非 https / 权限）时必须有反馈
       toast.error('复制失败，请手动选择文本复制');
     }
   };
@@ -559,10 +556,9 @@ export function Leaderboard({
 
   const fullScore = getLessonFullScore(lessonConfig);
 
-  // 海报沉浸式视差（2026-10-24）：微弱 3D 跟随，只在精确指针设备生效；
+  // 海报沉浸式视差：微弱 3D 跟随，只在精确指针设备生效；
   // 导出/减弱动效时归零（html[data-exporting] 与 prefers-reduced-motion 都有守卫）
   const posterFrameRef = useRef<HTMLDivElement>(null);
-  /** 导出只用海报本体（2026-10-24 用户口径：不要带上 KPI/控制条等页面内容） */
   const posterExportRef = useRef<HTMLDivElement>(null);
   const fengyunExportRef = useRef<HTMLDivElement>(null);
   const resetPosterTilt = () => {

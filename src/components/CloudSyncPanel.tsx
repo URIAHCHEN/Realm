@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { toast } from 'sonner';
 import {
   Cloud, CloudUpload, CloudDownload, CheckCircle2, AlertTriangle,
-  XCircle, Loader2, Link2, Copy, PlugZap, RefreshCcw, Unlink, Info,
+  XCircle, Loader2, Link2, PlugZap, RefreshCcw, Unlink, Info,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -10,7 +10,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Badge } from '@/components/ui/badge';
-import { SETUP_SQL, testConnection } from '@/lib/cloudSync';
+import { testConnection } from '@/lib/cloudSync';
+import { hasBundledBackend } from '@/lib/config';
 import type { useCloudSync } from '@/hooks/useCloudSync';
 
 type Sync = ReturnType<typeof useCloudSync>;
@@ -40,7 +41,7 @@ export function CloudSyncPanel({ sync }: { sync: Sync }) {
   const [testResult, setTestResult] = useState<string>('');
 
   // 配置异步到达（云端拉取 / 首次登录）时回填表单；
-  // 只在配置值真正变化时覆盖，不会打断正在输入的内容（2026-10-17 补）
+  // 只在配置值真正变化时覆盖，不会打断正在输入的内容
   /* eslint-disable react-hooks/set-state-in-effect -- 受控表单按外部配置回填，刻意同步 */
   useEffect(() => {
     setUrl(sync.config?.supabaseUrl || '');
@@ -51,6 +52,7 @@ export function CloudSyncPanel({ sync }: { sync: Sync }) {
 
   const meta = statusMeta[sync.status] || statusMeta.unconfigured;
   const StatusIcon = meta.icon;
+  const config = sync.config;
 
   const handleSave = () => {
     if (!url.trim() || !key.trim()) {
@@ -66,15 +68,6 @@ export function CloudSyncPanel({ sync }: { sync: Sync }) {
     const result = await testConnection({ supabaseUrl: url.trim(), supabaseKey: key.trim(), autoSync });
     setTestResult(result.message);
     setTesting(false);
-  };
-
-  const handleCopySql = async () => {
-    try {
-      await navigator.clipboard.writeText(SETUP_SQL);
-      toast.success('SQL 已复制，去 Supabase SQL Editor 粘贴执行');
-    } catch {
-      toast.error('复制失败，请手动选择复制');
-    }
   };
 
   return (
@@ -146,10 +139,16 @@ export function CloudSyncPanel({ sync }: { sync: Sync }) {
         </CardContent>
       </Card>
 
-      {/* 高级配置（2026-10-24 折叠）：连接参数与建表步骤默认收起，只保留同步状态卡 */}
+      {hasBundledBackend() && config && (
+        <div className="flex items-center justify-between gap-3 rounded-xl px-4 py-2">
+          <Label htmlFor="realm-auto-sync">自动同步</Label>
+          <Switch id="realm-auto-sync" checked={config.autoSync}
+            onCheckedChange={checked => sync.saveConfig({ ...config, autoSync: checked })} />
+        </div>
+      )}
+      {!hasBundledBackend() && (
       <details className="cloud-advanced">
-        <summary>Supabase 连接与首次配置</summary>
-      {/* 配置表单 */}
+        <summary>自定义连接</summary>
       <Card className="ios-glass-card border-0">
         <CardHeader className="pb-3">
           <CardTitle className="flex items-center gap-2 text-base text-[color:var(--ink)]">
@@ -171,7 +170,8 @@ export function CloudSyncPanel({ sync }: { sync: Sync }) {
             <div className="space-y-1.5 min-w-0">
               <Label className="text-sm text-[color:var(--ink-2)]">anon public key（API Key）</Label>
               <Input
-                placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..."
+                type="password"
+                autoComplete="off"
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
                 className={`${FIELD} font-mono text-xs`}
@@ -204,38 +204,8 @@ export function CloudSyncPanel({ sync }: { sync: Sync }) {
         </CardContent>
       </Card>
 
-      {/* 首次配置指引 */}
-      <Card className="ios-glass-card border-0">
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base text-[color:var(--ink)]">首次配置三步走（约 3 分钟）</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4 text-sm text-[color:var(--ink-2)]">
-          <div className="space-y-2">
-            <p><span className="font-semibold text-[color:var(--brand)]">第 1 步</span>：打开 <span className="font-mono text-xs bg-[#f2f2f7] px-1.5 py-0.5 rounded">supabase.com</span> 免费注册并新建一个项目（免费额度完全够用）。</p>
-            <p><span className="font-semibold text-[color:var(--brand)]">第 2 步</span>：项目左侧菜单进 <span className="font-semibold">SQL Editor</span>，粘贴下面的 SQL 执行。<span className="text-[color:var(--ink-4)]">只需执行一次；若此前建过表，再执行一次即可自动收紧权限（安全版）。</span></p>
-            <p><span className="font-semibold text-[color:var(--brand)]">第 3 步</span>：项目设置 → API，把 <span className="font-semibold">Project URL</span> 和 <span className="font-semibold">anon public key</span> 填到上方，点“保存并连接”。</p>
-          </div>
-          <div className="rounded-[var(--r-md)] overflow-hidden border border-black/10">
-            <div className="flex items-center justify-between gap-2 px-3 py-2 bg-[#2c2c2e]">
-              <span className="text-xs font-medium text-[#e5e5ea]">建表与权限 SQL（安全版 · 幂等）</span>
-              <Button
-                size="sm"
-                variant="secondary"
-                className="h-8 px-2.5 rounded-md gap-1.5 text-xs"
-                onClick={handleCopySql}
-              >
-                <Copy className="w-3.5 h-3.5" />
-                复制 SQL
-              </Button>
-            </div>
-            <pre className="bg-[#1c1c1e] text-[#e5e5ea] p-3 text-xs leading-relaxed font-mono overflow-auto max-h-[320px] whitespace-pre">{SETUP_SQL}</pre>
-          </div>
-          <p className="text-xs text-[color:var(--ink-4)]">
-            安全模型：仅登录账号可读写云端数据（匿名请求一律拒绝）；成员名册由首个账号自举为管理员，后续由管理员添加成员。
-          </p>
-        </CardContent>
-      </Card>
       </details>
+      )}
     </div>
   );
 }

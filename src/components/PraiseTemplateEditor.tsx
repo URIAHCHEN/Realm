@@ -43,7 +43,6 @@ export function PraiseTemplateEditor({ lessonConfig, lessonNumber, onSaveLessonC
 
   const praiseTemplates = lessonConfig.praiseTemplates || [];
   const activeCustom = praiseTemplates.find(t => t.id === activeTemplateId);
-  // 2026-10-24：三种公示各存一份模板（praiseTemplateByType），缺省回落默认/老字段
   const byType = lessonConfig.praiseTemplateByType || {};
   const typeFallback = activePraiseType === 'comprehensive'
     ? (lessonConfig.praiseTemplate || TYPE_DEFAULTS.comprehensive)

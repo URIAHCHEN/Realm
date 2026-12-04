@@ -71,7 +71,6 @@ function dropLineIfLabelOnly(text: string, label: string, value: string, fieldNa
       let rest = line.replace(label, '');
       // 行形如「口语得分：【口语得分】」：标题里的字段名也要一起剥掉才算空
       names.forEach(n => { if (n) rest = rest.split(n).join(''); });
-      // 2026-10-23 修「空标签残留」：两类都删——
       //  ① 剥掉占位符+字段名后完全没内容；
       //  ② 「纯标签行」：有效文字 ≤6 个字且以冒号/顿号结尾（如「⚠️ 还要盯的：」——4 个字属标签）；
       //  ③ 占位符后面老师写了真实内容（如「（多开口读）」）→ 行尾不是冒号 → 保留
@@ -83,13 +82,6 @@ function dropLineIfLabelOnly(text: string, label: string, value: string, fieldNa
     .join('\n');
 }
 
-/**
- * 变量填充的统一入口（2026-10-17 修「空值占位符字面泄露」）：
- *  · 有值 → 替换占位符；
- *  · 无值 → 先删掉「剥掉占位符与字段名后只剩标点」的行，再把残留占位置换成空串。
- * 背景：原来多个可选变量（课堂表现/作业内容/学习建议…）在无值时直接 .replace(…, '')，
- * 但模板行里带字段名标签（如「薄弱项：【薄弱项】」）时行不会被删 → 家长收到【薄弱项】字面量。
- */
 function fillVar(template: string, placeholder: string, value: string, fieldName?: string): string {
   if (value !== '') return template.replace(new RegExp(placeholder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), value);
   return dropLineIfLabelOnly(template, placeholder, '', fieldName)
@@ -233,7 +225,6 @@ export function generatePersonalFeedback(
   const ratingByQtId = buildRatingByQtId(record, lessonConfig, stats, oralCfg);
   
   // 构建成绩详情（区分「未登记」与「真实 0 分」：未登记的题型不写 0/满分，
-  // 避免家长以为孩子考了 0 分——与 applyScoreVariables 的口径保持一致，2026-10-17 修正）
   const scoreDetails = lessonConfig.questionTypes.map(qt => {
     const raw = record.scores[qt.id];
     const avgScore = stats.avgScores[qt.id] || 0;
@@ -254,7 +245,7 @@ export function generatePersonalFeedback(
   // 字段名标签（"课堂表现"）也要一起剥掉才算空，否则行删不掉、占位符原样漏给家长
   template = dropLineIfLabelOnly(template, '【课堂表现】', (record.classPerformance || '').trim(), '课堂表现');
 
-  // 薄弱项（2026-10-23 用户口径更新）：有弱项 → 列板块；无弱项 → **整行不显示**
+  // 薄弱项：有弱项 → 列板块；无弱项 → **整行不显示**
   //（"要盯的地方"这行连同标签一起删掉，复制的内容里不出现薄弱项字样；四个一的"待提升"仍有兜底句）
   template = fillVar(template, '【薄弱项】', weakPoints.length > 0 ? weakPoints.map(formatCategoryWeakPoint).join('、') : '', '薄弱项');
   
@@ -277,7 +268,7 @@ export function generatePersonalFeedback(
   // 题型（含口语得分等附加项）也作为可用参数；附加项额外支持【X评价】档位
   template = applyScoreVariables(template, record, lessonConfig, ratingByQtId);
 
-  // 可选变量：空值时删「空壳行」而不是留字面占位符（2026-10-17）
+  // 可选变量：空值时删「空壳行」而不是留字面占位符
   template = fillVar(template, '【作业内容】', lessonConfig.homeworkText || '', '作业内容');
   template = fillVar(template, '【学习建议】', extraVars?.['【学习建议】'] ?? '', '学习建议');
   template = fillVar(template, '【作业】', record.homeworkStatus || '', '作业');
@@ -288,7 +279,6 @@ export function generatePersonalFeedback(
   template = fillVar(template, '【乐听说】', listeningText, '乐听说');
 
   // 替换模板变量
-  // 2026-10-23 用户口径：学生称呼统一用短昵称（如 诗钰）；「全名」参数不再区分
   //（【学生昵称】与【学生短昵称】均解析为短昵称，老模板不受影响）
   let feedback = template
     .replace(/【学生昵称】/g, shortNickname)
@@ -326,7 +316,7 @@ export function generatePersonalFeedback(
 // 「四个一」默认模板与可用占位符（可在反馈工作台旁边直接改写；留空即用此默认结构）
 // 参考教辅推荐（家长常问「该买什么资料」，这里给一份精选清单）
 // 原则：只留最值得买的、按需自选；听说练习与难度调节各并成一行，不堆砌。
-// 教辅目录（2026-10-23）：从"固定清单"改为"按学员长期弱项挑"，避免给家长推无关资料
+// 教辅目录：从"固定清单"改为"按学员长期弱项挑"，避免给家长推无关资料
 const MATERIAL_ITEMS: Record<string, string> = {
   语法: '语法：《哈佛英语》语法专项（初中全一册，不分年级）',
   完形: '完形：《哈佛英语》完形填空（按年级选）',
@@ -560,7 +550,6 @@ export function generateFourInOne(
   });
 
   // 兜底：关闭"附参考教辅"时，除了摘掉占位符，还要清掉**已被内联进模板的教辅文本**
-  // （用户反馈：取消勾选后复制仍带出教辅 —— 因为模板/草稿里已写死了那段文字）
   if (!withMaterials) {
     const matLines = FOUR_IN_ONE_MATERIALS.split('\n').map(l => l.trim()).filter(Boolean);
     fourTpl = fourTpl
@@ -593,7 +582,7 @@ export function generateFourInOne(
     .replace(/【参考教辅】/g, withMaterials ? `\n${buildMaterialsBlock(longTermWeak)}` : '')
     .replace(/【学习建议】/g, extraVars?.['【学习建议】'] ?? '');
 
-  // 关键修复（2026-10-23）：开场/结尾文本自身也带【课次】【昵称】占位符 ——
+  // 关键修复：开场/结尾文本自身也带【课次】【昵称】占位符 ——
   // 必须在插入之后再扫一遍，否则"第【课次】课"会原样漏给家长（用户截图：四个一里课次不生效）
   out = out
     .replace(/【课次】/g, String(record.lessonNumber))
@@ -616,7 +605,6 @@ export function generatePraise(
   praiseType: 'entrance' | 'listening' | 'comprehensive' = 'comprehensive',
   /** 指定模板内容（多模板管理时传入所选模板），缺省用 lessonConfig.praiseTemplateByType / praiseTemplate */
   templateOverride?: string,
-  /** 跨课次数据与参数（2026-10-24）：全勤按全课次判定、进步按自身提升算，名额/板块可调 */
   opts?: {
     allRecords?: StudentRecord[];
     /** 兼容位：单一名额（不区分板块时使用） */
@@ -689,8 +677,7 @@ export function generatePraise(
   }
   
   if ((praiseType === 'listening' || praiseType === 'comprehensive') && included('listening')) {
-    // 课后任务排名（口径 2026-10-08 三修）：老师既没有"听力打卡/具体分数"字面量，
-    // 也常常只填定性状态不填数值分（很棒哦👏 / 完成✅）；前两版要求数值分>0 → 真实数据仍空。
+    // 课后任务排名：老师既没有"听力打卡/具体分数"字面量，
     // 现在：有数值分按分排；无数值分回退到"课后任务登记为正向状态"的学员，
     // 同分（含都无分）按总分降序兜底，保证有登记就有名单。
     const listeningRanked = eligibleCurrent
@@ -725,8 +712,7 @@ export function generatePraise(
       praiseContent += '\n\n';
     }
     
-    // 全勤之星（2026-10-24 修口径）：按**全部课次**判定 —— 任何一次请假/迟到/缺勤/调课都不算全勤；
-    // 原来只看本课，导致"之前请过假也算全勤"（用户反馈）
+    // 全勤之星：按**全部课次**判定 —— 任何一次请假/迟到/缺勤/调课都不算全勤；
     const allPresent = included('allPresent')
       ? [...byStudent.entries()]
         .filter(([, recs]) => isCumulativeFullAttendance(recs, lessonNumber))
@@ -739,8 +725,6 @@ export function generatePraise(
       praiseContent += '\n\n';
     }
     
-    // 进步之星（2026-10-24 修口径）：与本生此前几次的平均比，提升最多者；
-    // 原实现是"与班均差距最小"，那不是进步，会选到中等生（用户质疑后修正）。
     const progressStudents = included('progress')
       ? [...byStudent.entries()]
         .map(([name, recs]) => {
@@ -794,7 +778,7 @@ export function exportToCSV(
   const headers = ['学生姓名', '课次', '学习轨迹', '考勤', '课堂表现', '书面作业', '课后任务', ...lessonConfig.questionTypes.map(qt => qt.name), ...customFields.map(cf => cf.name), '总分', '正确率', '排名'];
 
   // RFC4180 转义：单元格含逗号 / 引号 / 换行时用双引号包裹并转义内部引号。
-  // 考勤、课堂表现、自定义列里出现「,」很常见，不转义会让整行列错位（2026-10-17 修正）。
+  // 考勤、课堂表现、自定义列里出现「,」很常见，不转义会让整行列错位。
   const esc = (v: unknown): string => {
     const s = v == null ? '' : String(v);
     return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;

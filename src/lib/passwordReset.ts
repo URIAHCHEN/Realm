@@ -1,7 +1,7 @@
 // 找回密码客户端（仅 CloudBase 站）：管理员生成短码 → 用户凭码改密。
 // Supabase 站沿用其自带邮件找回，不调用这里。
 
-import { BUILD_SCOPE, BUILD_SUPABASE_URL } from '@/lib/config';
+import { BUILD_SUPABASE_URL } from '@/lib/config';
 import { getAccessToken } from '@/lib/auth';
 
 export interface ResetResult { ok: boolean; message: string; code?: string; expiresIn?: number }
@@ -11,7 +11,7 @@ function base(): string {
 }
 
 /** 管理员为自己的团队成员生成 8 位重置码（20 分钟内有效） */
-export async function issueResetCode(email: string, scope = BUILD_SCOPE): Promise<ResetResult> {
+export async function issueResetCode(email: string): Promise<ResetResult> {
   const token = getAccessToken();
   if (!token) return { ok: false, message: '请先登录管理员账号' };
   if (!email.trim()) return { ok: false, message: '请填写成员邮箱' };
@@ -19,7 +19,7 @@ export async function issueResetCode(email: string, scope = BUILD_SCOPE): Promis
     const res = await fetch(`${base()}/reset-code`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ email: email.trim().toLowerCase(), scope }),
+      body: JSON.stringify({ email: email.trim().toLowerCase() }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) return { ok: false, message: String((data as { error_description?: string }).error_description || `HTTP ${res.status}`) };

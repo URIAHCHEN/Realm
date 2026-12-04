@@ -60,7 +60,6 @@ body {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  /* 2026-10-16 用户要求导航 tab 再加大些 */
   padding: 12px 24px;
   font-size: 16px;
   font-weight: 500;
@@ -1457,8 +1456,6 @@ body{
   position: sticky;
   bottom: 0;
   z-index: 4;
-  /* 2026-10-07 调整：原来用渐变 + 每格各自上色，视觉上出现"莫名其妙的色块分割"。
-     改为单一浅灰底 + 极淡顶边框，只保留"这是一行汇总"的信息。 */
   background-color: #f8fafc;
   background-image: none;
   box-shadow: 0 -4px 10px -8px rgb(15 23 42 / 0.12);
@@ -1466,7 +1463,6 @@ body{
 }
 
 
-/* ============ 视觉规范补充（2026-09-25） ============ */
 
 /* 数值等宽：表格里的分数、总分、正确率、排名对齐更整齐 */
 .tnum,
@@ -1514,9 +1510,6 @@ body{
 }
 
 
-/* ============ 导航轻量化（2026-10-07 第二轮） ============
-   原 Tab 栏容器与选中态都偏重，与表格里的胶囊控件重复表达"选中"。
-   目标：容器退到背景（无边框阴影），选中态用一个白底胶囊 + 极淡阴影表达层级。 */
 .ios-tabs-list {
   background: transparent !important;
   border: none !important;
@@ -1544,9 +1537,6 @@ body{
 }
 
 
-/* ==================== 主题版式块（2026-10-07） ====================
-   说明：改主题不只是换颜色 —— 每个 layout 会同时调整圆角尺度、分隔线、标题字体与卡片形态，
-   让"换主题"看起来像换了一套版式。默认（blue/purple/teal/pink/orange）保持现状。 */
 
 /* 墨黑：深色顶栏 + 高对比表头 + 小圆角 */
 [data-theme='ink'] .liquid-glass-header {
@@ -1611,9 +1601,6 @@ body{
 [data-theme='mono'] .tnum, [data-theme='mono'] .tnum input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
 
-/* ============ 表格内下拉：箭头按需显现（2026-10-07） ============
-   表格里每格都常驻一个箭头，视觉噪音大且吃掉宽度。
-   改为默认不显示箭头，鼠标接近（hover）或键盘聚焦时才浮现。 */
 .data-table [role="combobox"] > svg,
 .data-table [role="combobox"] svg.size-4 {
   opacity: 0;
@@ -1629,9 +1616,6 @@ body{
 .data-table [role="combobox"]:hover { padding-right: 4px; }
 
 
-/* ============ 全站玻璃语言（2026-10-07） ============
-   把顶栏那套"液态玻璃"推广到全站：卡片、弹窗、输入、表头、Tab 栏统一材质，
-   让页面像一层层浮在背景上的玻璃板，而不是白色方块拼贴。 */
 :root {
   --glass-bg: rgba(255, 255, 255, 0.66);
   --glass-bg-strong: rgba(255, 255, 255, 0.82);
@@ -1688,8 +1672,6 @@ body{
 }
 
 
-/* ============ 版式强化（2026-10-07 第二轮） ============
-   目标：每一版"截然不同"，不只是颜色 —— 连页面底色、卡片材质、字体族、行高都换。 */
 
 /* —— 墨黑 INK DARK PAGE：整页深色 —— */
 [data-theme='ink'] .ios-glass-bg {
@@ -1776,10 +1758,7 @@ body{
 [data-theme='mono'] .ios-tab-trigger[data-state='active'] { background: transparent; box-shadow: inset 0 -2px 0 0 var(--brand); }
 
 
-/* ============ 修复（2026-10-07 第三轮，基于真实截图） ============ */
 
-/* 1) 导航栏"上短下长"：tab 列表此前按内容收缩，比下方内容区窄很多。
-      改为与内容区同宽、左对齐；并修掉选中态变成蓝色实心块的问题。 */
 .ios-tabs-list {
   width: 100% !important;
   justify-content: flex-start !important;
@@ -1863,7 +1842,6 @@ body{
   box-shadow: none !important;
 }
 
-/* 6) 报刊主题强化（用户反馈"比较亮眼"，着重优化） */
 [data-theme='editorial'] .ios-glass-bg { background: #f7f5f0 !important; }
 [data-theme='editorial'] h1 { font-family: "Songti SC", Georgia, serif !important; }
 [data-theme='editorial'] .ios-tab-trigger {
@@ -1899,9 +1877,6 @@ body{
 .data-table .season-tag { padding-left: 6px; padding-right: 6px; }
 
 
-/* ============ 学情报告页排版重构（2026-10-07，基于真实截图） ============
-   问题：报告标题居中（与全站左对齐风格冲突）、工具条与导出按钮分散在两端却无对齐关系、
-        卡片内外间距偏大、顶部"个人/班级报告 + 选学生"卡片过高。 */
 /* 1) 报告标题：居中改左对齐、字号收敛（与各 section 标题形成层级而不是抢戏） */
 .report-title {
   text-align: left !important;
@@ -1932,7 +1907,6 @@ body{
 }
 
 
-/* 报告页头部：标题、副标题、分隔线整体左对齐（此前 header 居中，改标题后副标题与线仍居中） */
 .report-header { text-align: left !important; }
 .report-subtitle { text-align: left !important; }
 .report-container > .report-header { border-bottom: none !important; }
@@ -1953,7 +1927,6 @@ body{
 .ios-tabs-list[role="tablist"] > button { flex: 0 0 auto; }
 
 
-/* 导航 tab：恢复居中（用户 2026-10-07 反馈"居中好看些"），但保持占满整行以便分隔线通长 */
 .ios-tabs-list[role="tablist"] {
   width: 100% !important;
   justify-content: center !important;
@@ -1961,7 +1934,6 @@ body{
 /* 学情报告页内的"个人报告/班级报告"也居中 */
 .report-container .ios-tabs-list[role="tablist"] { justify-content: center !important; }
 
-/* 导航 tab：居中 + 放大（用户反馈"居中放大些好看"；2026-10-16 再加大一档） */
 .ios-tabs-list[role="tablist"] {
   justify-content: center !important;
   gap: 8px !important;
@@ -2009,19 +1981,12 @@ body{
 /* 兜底：页面不再出现横向滚动（表格照旧在自己的容器里横向滚动） */
 html, body { overflow-x: hidden; }
 
-/* 报告页字号整体上调（用户："字太小了可读性很差"；2026-10-16 再加大一档） */
 .report-container { font-size: 16.5px; }
 .report-container p { font-size: 16.5px; line-height: 1.8; }
 .report-container .report-section-title { font-size: 21px !important; }
 .report-container .recharts-cartesian-axis-tick text { font-size: 14.5px !important; }
 
 
-/* ============ Apple 风按钮质感（2026-10-07） ============
-   用户反馈工具条上的按钮（如「生成图片」）看着粗糙。
-   统一 outline 变体：白底 + 发丝边 + 极轻投影，hover 抬起、active 回弹、focus 有品牌色光环。 */
-/* 仅作用于 outline 变体（此前用 button[class*="border"]，
-   会误伤主按钮：主按钮被强制成白底 → 白字白底"看不清"。用户截图 2/6/7 即此因）。
-   现在依赖 Button 组件的 data-variant 属性精准定位。 */
 [data-slot="button"][data-variant="outline"] {
   background: rgba(255, 255, 255, 0.9) !important;
   border: 1px solid rgb(15 23 42 / 0.08) !important;
@@ -2061,9 +2026,6 @@ html, body { overflow-x: hidden; }
 .opt-negative svg { color: #e11d48 !important; }
 
 
-/* ==================== 暗色模式（Apple 风，2026-10-08） ====================
-   通过 <html class="dark"> 切换；重写页面底、卡片、表格、输入、导航等主要表面。
-   只覆盖"语义钩子"（data-slot / data-state / 自建类），不对具体工具类做全局改写。 */
 .dark body, .dark .ios-glass-bg {
   background: linear-gradient(180deg, #0b1016 0%, #111823 100%) !important;
   color: #e5e7eb;
@@ -2124,9 +2086,6 @@ html[data-exporting] [data-slot="card"] {
 html[data-exporting] * { animation: none !important; }
 
 
-/* ==================== 动效细化（2026-10-08，按 animations.dev 规范） ====================
-   原则：① 入场用 ease-out、150–300ms；② 只动 transform/opacity；③ 手快的元素不做动画；
-   ④ 全部尊重 prefers-reduced-motion；⑤ hover 动效只在精确指针设备上启用。 */
 :root {
   --ease-out-quart: cubic-bezier(0.165, 0.84, 0.44, 1);
   --ease-out-expo: cubic-bezier(0.19, 1, 0.22, 1);
@@ -2138,9 +2097,6 @@ html[data-exporting] * { animation: none !important; }
 /* 表格行「+」与下拉箭头保持轻过渡 */
 .season-tag, [role="combobox"] svg { transition: opacity 150ms ease, background-color 150ms ease; }
 
-/* ============ 报告页剩余板块视觉统一（2026-10-08） ============
-   考勤统计 / 出勤统计 / 缺勤名单等卡片此前是"裸 Card"，
-   与已重构的板块（左竖线标题 + 紧凑间距）不一致。统一到同一套语言： */
 .report-container [data-slot="card"] {
   border-radius: 18px !important;
   box-shadow: 0 1px 2px rgb(15 23 42 / 0.04) !important;
@@ -2158,10 +2114,6 @@ html[data-exporting] * { animation: none !important; }
 /* KPI 卡：数字更突出、说明更轻 */
 .report-container .grid [data-slot="card-content"] { padding-top: 2px !important; }
 
-/* ============ 表扬榜视觉迭代（2026-10-08 · 肉眼可见、模块位置/优先级不变） ============
-   ① 统计瓷贴：延续模块配色
-   ② 表彰输出：暖纸质感（ivory 底 + 细格线），让"要发到班群的文稿"有纸张感
-   ③ 卡片标题：品牌 accent 下划短线，强化区块起点 */
 .praise-card-header { position: relative; }
 .praise-card-header::after {
   content: '';
@@ -2172,10 +2124,6 @@ html[data-exporting] * { animation: none !important; }
   background: linear-gradient(90deg, rgb(var(--brand-rgb)), rgb(var(--brand-rgb) / 0.15));
 }
 
-/* ============ 版式性格强化 v2（2026-10-09 · ink/candy/mono 更 distinct；默认玻璃与 editorial 不动） ============
-   原则：每版式自有主色与质感语言，切换一眼可辨；只改表面（配色/圆角/线/字重），不动布局与模块位置。
-   注意：上游 1866-1904 对 ink/mono 有 !important 可读性覆盖（ink=深色外壳+浅色内容、mono=统一6px），
-   本块位于其后并对需要取胜的属性显式加 !important。 */
 
 /* —— INK 墨黑：黑按钮 + 卡片黑顶线 + 黑徽标 + 墨色 accent 瓷贴（内容区保持浅色可读） —— */
 [data-theme='ink'] .ios-button, [data-theme='ink'] .liquid-glass-button, [data-theme='ink'] .theater-button {
@@ -2209,11 +2157,7 @@ html[data-exporting] * { animation: none !important; }
 [data-theme='mono'] [data-slot="badge"] { border-radius: 0 !important; border: 1px solid #0f172a; background: transparent; color: #0f172a; }
 
 
-/* ==================================================================
-   系统性视觉打磨（2026-10-09）—— 对比度 / 数字排版 / 暗色语义 / 触达
-   原则：① 只改"值"与"表面"，不动布局、结构与文案；
-        ② 每条都可被 Playwright 审计复测（对比度计数 / tabular / 触达尺寸）。
-   ================================================================== */
+/* ================================================================== */
 
 /* —— A1. 浅色对比度：辅助灰与状态色加深一档，全部 ≥ 4.5:1（WCAG AA 正文） —— */
 .text-slate-400 { color: #64748b; }                 /* 2.45 → 4.76（瓷贴标签/课次列表/脚注） */
@@ -2247,7 +2191,6 @@ html[data-exporting] * { animation: none !important; }
 .dark :is(.text-red-500, .text-red-700) { color: #fca5a5; }
 .dark :is(.text-blue-600, .text-blue-700, .text-sky-600) { color: #93c5fd; }
 .dark :is(.text-orange-600, .text-orange-700) { color: #fdba74; }
-/* 暗色下 ink 令牌整体换浅（此前 --ink/--ink-2 在暗色下仍是深色 → 卡片外文字不可见） */
 .dark { --ink: #e5e7eb; --ink-2: #cbd5e1; --ink-3: #b6b6bc; --ink-4: #a3a3a9; }
 
 /* —— B. 数字排版：表格与报告的数字统一等宽对齐（tabular-nums） —— */
@@ -2260,7 +2203,6 @@ html[data-exporting] * { animation: none !important; }
   button.p-1::after, a.p-1::after { content: ''; position: absolute; inset: -9px; }
 }
 
-/* —— D. 顶栏按钮键盘焦点环（此前被 .liquid-glass-header 的 inset 阴影覆盖） —— */
 .liquid-glass-header button:focus-visible,
 .liquid-glass-header a:focus-visible {
   box-shadow: 0 0 0 3px rgb(var(--brand-rgb) / 0.40) !important;
@@ -2277,7 +2219,6 @@ html[data-exporting] * { animation: none !important; }
 /* 危险红在暗色下用浅红（#d92c20 在深底上过暗） */
 .dark .text-\[\#d92c20\] { color: #f87171; }
 
-/* 暗色：纯白/浅灰实体底（表格包裹层、下拉、粘性列、弹层等）统一转深 —— 此前 38 处 bg-white 在暗色下保持白底，白字压白底 */
 .dark .bg-white { background-color: rgba(255, 255, 255, 0.06); }
 .dark :is([class~="bg-[#f2f2f7]"], [class~="bg-[#f5f6f8]"]) { background-color: rgba(255, 255, 255, 0.06); }
 .dark [class~="bg-[#f3e8ff]"] { background-color: rgba(139, 92, 246, 0.16); }
@@ -2291,9 +2232,6 @@ html[data-exporting] * { animation: none !important; }
 /* 暗色：.ios-glass-card 漏网（班级选择卡等） */
 .dark .ios-glass-card { background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.10); }
 
-/* —— F. 暗色收尾（2026-10-09 二轮扫描发现）——
-   ① 顶栏玻璃条在暗色下仍是白 62%（整条发亮）；② 半透明白底（/60~/95）上浅字不可见；
-   ③ slate-800/900、sky-500、讲台姓名（.student-name）等深色文字在暗底不可读。 */
 .dark .liquid-glass-header {
   background: rgba(15, 20, 30, 0.78);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 10px 30px -22px rgba(0, 0, 0, 0.6);
@@ -2312,10 +2250,6 @@ html[data-exporting] * { animation: none !important; }
 .dark .text-\[\#8e8e93\] { color: #9aa4b2; }
 .dark :is(.border-\[\#e5e5ea\], .border-\[\#d1d1d6\]) { border-color: rgba(255, 255, 255, 0.14); }
 
-/* ==================== 负面状态整格高亮 · v2 降噪（2026-10-09 用户反馈"红方格突兀"后改版）====================
-   上一版整格铺粉底 + 红边胶囊，实际观感是"红色方格"，太吵。
-   本版：① 单元格只留极浅水洗底（几乎无色温）② 重点全给值本身——柔和红胶囊、去掉硬边框、
-   文字加深一档；与学情公示导出的 stateCell 同口径。:has() 不支持时自然降级。 */
 .data-table td:has(.opt-negative) { background: rgba(244, 63, 94, 0.045) !important; }
 .dark .data-table td:has(.opt-negative) { background: rgba(244, 63, 94, 0.09) !important; }
 .data-table td:has(.opt-negative) .opt-negative {
@@ -2332,13 +2266,7 @@ html[data-exporting] * { animation: none !important; }
   font-weight: 500 !important;
 }
 
-/* ====================================================================
-   表扬榜视觉重做（2026-10-09 · 用户要求"重做级美化"）
-   设计语言：与全站一致的 Apple 玻璃卡体系 —— 白卡/hairline 边框/柔影/品牌蓝点缀，
-   领奖台与榜单全部换成现代卡片风（去毛边纸、去幕布、去漂浮奖杯、去彩带）；
-   名次驱动：同分并列 → 同号同色（并列第一 = 三张金色「1」）。
-   全部规则作用域收敛在 .praise-root 内，暗色单独适配；导出用 .praise-exporting 加底色+留白。
-   ==================================================================== */
+/* ==================================================================== */
 .praise-root {
   --pr-card: #ffffff;
   --pr-card-2: rgba(15, 23, 42, 0.03);
@@ -2574,10 +2502,6 @@ html[data-exporting] * { animation: none !important; }
 /* 导出态：被忽略的控制栏连占位一起移除（避免导出图底部留下一条空白） */
 .praise-root.praise-exporting [data-h2c-ignore] { display: none !important; }
 
-/* ==================== 风云榜 v2（2026-10-09 · 用户提供的正式底图 风云榜模板.png）====================
-   底图 = 用户模板 PNG（2000×1125）压缩为 WebP 185KB；人名与奖牌全部动态叠加。
-   槽位区 = 底图横幅留白（红幕与奖杯/人偶之间，x 28%~70%），行位置按固定比例定位，
-   1/2 行版本自动居中；字号随宽度用容器查询单位等比缩放。 */
 .fengyun-wrap { display: flex; flex-direction: column; align-items: center; }
 .praise-root .fengyun-poster {
   position: relative; width: 100%; max-width: 1280px;
@@ -2671,9 +2595,6 @@ html[data-exporting] * { animation: none !important; }
 .praise-root .fengyun-hint { margin-top: 12px; font-size: 12.5px; color: var(--pr-muted); }
 
 
-/* ============ 学情报告：整体字号加大（2026-10-16 用户反馈） ============
-   报告由 Tailwind 工具类拼装，用层级选择器统一上调一档，保证「整页字体更大」而不改组件结构。
-   范围仅限 .report-zoom（包裹个人/班级报告），不影响其他页面。 */
 .report-zoom { font-size: 15.5px; }
 .report-zoom [class*="text-xs"] { font-size: 13.5px; line-height: 1.6; }
 .report-zoom [class*="text-sm"] { font-size: 15.5px; line-height: 1.65; }
@@ -2691,13 +2612,6 @@ html[data-exporting] * { animation: none !important; }
 .report-zoom table td, .report-zoom table th { font-size: 14.5px; }
 
 
-/* ==================== 审美精修 v3（2026-10-17 · 视觉迭代，不改功能位置）====================
-   现有视觉（轻玻璃 + 4 主题 + 多版式）已经过 3 轮调优，本轮不做重写，只补三件"手感"层面的事：
-   ① 触感：所有可点按控件按下即微缩，让点击有物理反馈（用独立 scale 属性，不覆盖 transform 定位）；
-   ② 节奏：统计数字统一等宽 + 微收字距，扫读时形成数字锚点；
-   ③ 一致：输入类控件的键盘焦点环与按钮统一（此前只有部分输入框有）；
-   另给暗色模式补滚动条配色（浅色已做、暗色漏掉）。
-   全部为低特异性叠加规则，不改动任何布局与功能位置。 */
 
 /* ① 触感反馈 */
 button:not(:disabled):active,
@@ -2730,7 +2644,6 @@ textarea:focus-visible,
   box-shadow: 0 0 0 3px rgb(var(--brand-rgb) / 0.14);
 }
 
-/* ④ 暗色模式滚动条（浅色已有细窄配色，暗色此前是系统默认亮条，割裂） */
 .dark ::-webkit-scrollbar { width: 8px; height: 8px; }
 .dark ::-webkit-scrollbar-track { background: transparent; }
 .dark ::-webkit-scrollbar-thumb {
@@ -2759,10 +2672,6 @@ textarea:focus-visible,
 }
 
 
-/* ==================== 审美精修 v4（2026-10-23 · 质感与层次） ====================
-   方向：阴影从"单层紧投影"升级为"分层柔影"（近清晰 + 远扩散的悬浮感）；
-        数字列统一等宽数字；空态图标 / 总分数据条 / 主按钮 / 表头 / 弹窗质感精修。
-   只动表面（CSS），不动布局与功能；走 --glass-* 变量，暗色与各版式主题不受影响。 */
 
 :root {
   /* 分层柔影：卡片近处清晰、远处扩散 —— 比单层大阴影更"浮" */
@@ -2815,13 +2724,6 @@ textarea:focus-visible,
 .dark .data-table thead th { box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.10) !important; }
 
 
-/* ==================== 视觉升级 v5 · 5.1 材质与层级（2026-10-24） ====================
-   按《视觉升级提示词》5.1 执行：
-   ① 阴影固定三档（--elev-1 静态卡片 / --elev-2 悬浮·吸顶 / --elev-3 弹层），近影 ≤2px；
-   ② 玻璃降低饱和度（190%→160%）、底透明度 0.66→0.72，减少"塑料感"；
-   ③ 焦点统一 outline（见上方 :focus-visible）；
-   ④ 滚动条收细到 6px，轨道透明。
-   只动视觉，不动布局；暗色与 9 套主题各自覆盖不受影响。 */
 :root {
   --elev-1:
     inset 0 1px 0 rgba(255, 255, 255, 0.72),
@@ -2863,9 +2765,6 @@ textarea:focus-visible,
 .dark ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.28); }
 
 
-/* ==================== 视觉升级 v6 · 全局 Layout 与材质（2026-10-24） ====================
-   激进版（用户授权）：底层微光极光 + 亚克力卡片 + 品牌弥散阴影 + Outfit 数字字体。
-   红线：mono 主题保持扁平、暗色单独配方、导出链路与性能不动。 */
 :root {
   --radius-glass: 24px;
   --font-display: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif;
@@ -2921,9 +2820,6 @@ h1, h2, h3,
 }
 
 
-/* ==================== 视觉升级 v7 · 旗舰化 W1/W2（2026-10-24） ====================
-   W1 外壳：Tab 分段化、班级 chip 描边化（减少"一排蓝块"）；
-   W2 学情表：工具条玻璃胶囊、行高统一、聚焦品牌光晕、行悬停快捷操作。 */
 
 /* —— 工具条玻璃胶囊（操作区从内容里"浮"出来） —— */
 .ops-capsule {
@@ -3006,7 +2902,6 @@ h1, h2, h3,
 .dark .ios-tabs-list { background: rgba(255, 255, 255, 0.05) !important; }
 
 
-/* ==================== 视觉升级 v7b · 旗舰化 W3–W6（2026-10-24） ==================== */
 
 /* —— W3 表扬榜：海报装裱（只加 8px 白边与阴影，不改变海报内容与导出结构） —— */
 .poster-frame {
@@ -3125,11 +3020,6 @@ h1, h2, h3,
 .module-skeleton .sk-line { height: 12px; margin-bottom: 12px; }
 .module-skeleton .sk-caption { margin-top: 14px; font-size: 12px; color: var(--ink-4); }
 .dark .module-skeleton { background: rgba(255, 255, 255, 0.05); }
-/* ==================== 视觉升级 v8 · 旗舰化第二轮（2026-10-24） ====================
-   ① 负向胶囊去刺眼（淡底细边，不要红块+红边+粗体叠加）
-   ② KPI 统一品牌风（sa-kpi）
-   ③ 学情表工具条「灵动岛」吸顶
-   ④ 表扬榜海报沉浸式视差 */
 
 /* ① 负向状态：淡玫瑰底 + 细边 + 正常字重，不再"红底红边加粗" */
 .opt-negative {
@@ -3202,9 +3092,6 @@ html[data-exporting] .poster-frame > * { transform: none !important; }
 }
 
 
-/* ==================== 视觉升级 v9 · 旗舰化第三轮（2026-10-24） ====================
-   ① 弹窗内 tab 白底白字修复 ② 灰底统一为低饱和蓝调 ③ 骨架屏更大更柔和
-   ④ 学情报告 KPI 与学员分析弹窗同一套语言 ⑤ 参考线/柱色降饱和后统一 */
 
 /* ① 弹窗内 tab：白底必须深字（修"生成设置"里选中项看不见） */
 [role="dialog"] [role="tab"][data-state="active"],
@@ -3262,7 +3149,6 @@ html[data-exporting] .poster-frame > * { transform: none !important; }
   border-color: rgba(255, 255, 255, 0.10) !important;
 }
 
-/* ⑤ Switch 轨道：--input 未定义时轨道解析成白色 → 开关看起来"只有白色圆点"（2026-10-24 修） */
 [data-slot="switch"][data-state="unchecked"] { background: rgba(15, 23, 42, 0.16) !important; }
 [data-slot="switch"][data-state="checked"] { background: rgb(var(--brand-rgb)) !important; }
 [data-slot="switch"] {
@@ -3270,8 +3156,6 @@ html[data-exporting] .poster-frame > * { transform: none !important; }
 }
 .dark [data-slot="switch"][data-state="unchecked"] { background: rgba(255, 255, 255, 0.20) !important; }
 
-/* ==================== 视觉升级 v10 · 结构合并（2026-10-24） ====================
-   ① 课次切换条并入「学情记录表」表头 ② 同步中心的高级配置可折叠 */
 
 /* ① 课次条：紧凑横排，和表头同一张卡 */
 .lesson-bar {
@@ -3371,9 +3255,6 @@ html[data-exporting] .poster-frame > * { transform: none !important; }
   --realm-selected-shadow: 0 1px 3px rgb(0 0 0 / .14);
 }
 
-/* ==================== 视觉升级 v11 · 分段控件统一（2026-10-24） ====================
-   用户反馈"灰色小选项很突兀"：灰底胶囊改为"描边容器 + 白色选中片"，与工具栏按钮同一材质语言；
-   反馈生成/反馈素材 并入工具栏（不再单独占一行）。 */
 
 .mode-seg {
   display: inline-flex;
@@ -3471,7 +3352,6 @@ html[data-exporting] .poster-frame > * { transform: none !important; }
 .cat-hint > button:hover { background: rgba(245, 158, 11, 0.10); }
 .dark .cat-hint { background: rgba(245, 158, 11, 0.12); color: #fcd34d; border-color: rgba(245, 158, 11, 0.4); }
 
-/* ==================== 2026-10-25 · 主模块一致性 / 导出边界 ==================== */
 .main-module-shell { width: 100%; max-width: 1600px; margin-inline: auto; }
 
 /* 主 Tab 使用同一形态：激活只改变颜色、背景与指示线，不再切换圆角。 */
@@ -3501,7 +3381,6 @@ html[data-exporting] .praise-root .fengyun-poster {
   transform: none !important;
 }
 
-/* ==================== 学情报告 vNext · 非趋势板块重构（2026-10-25） ==================== */
 .report-container.report-personal,
 .class-report-shell {
   padding: clamp(18px, 2.4vw, 34px);
@@ -3663,7 +3542,6 @@ html[data-exporting] .praise-root .fengyun-poster {
   box-shadow: none !important;
 }
 
-/* ==================== 学情报告 · 参考纸质报告版式（2026-10-25） ==================== */
 .report-personal {
   --report-accent: #245bdb;
   --report-soft: #edf4ff;
@@ -4184,10 +4062,6 @@ html[data-exporting] .praise-root .fengyun-poster {
 html[data-exporting] .report-panel,
 html[data-exporting] .report-container.report-personal,
 html[data-exporting] .class-report-shell { box-shadow: none; }
-/* ==================== 季度成绩单（2026-10-28 重制） ====================
-   气质：结业证书 / 纸质成绩单 —— 米白纸底、双层描边、烫金细饰、朱红圆印。
-   全部用 background / border / box-shadow / transform 实现，
-   不使用 filter / mix-blend-mode / 文字渐变，保证 html2canvas 导出与屏幕一致。 */
 .qr-stage {
   padding: 30px 16px 44px;
   border-radius: 20px;
@@ -4610,14 +4484,7 @@ html[data-exporting] .class-report-shell { box-shadow: none; }
   .realm-sync-panel [data-slot="card-header"] { padding-inline: 14px; }
 }
 
-/* ============================================================
-   动效统一语言（2026-11-25）
-   原则：动效解释「发生了什么」，不是装饰。
-   · 同一类变化用同一组时长与曲线，不再各处自造数值
-   · 高频操作只淡入、不位移（避免晃眼与重排）
-   · 装饰性循环动画一律只播一次
-   · 尊重系统「减少动态效果」
-   ============================================================ */
+/* ============================================================ */
 :root {
   /* 时长：按「变化大小」分档，不按页面 */
   --motion-instant: 80ms;   /* 按下、悬停、勾选 */

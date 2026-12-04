@@ -20,7 +20,6 @@ export interface CategoryWeakPoint {
 }
 
 // 关键词 → 板块（按数组顺序命中，先具体后宽泛）
-// 2026-10-24：补全常见题型，避免"其他"吞掉可归类的题型（会影响报告/反馈的板块统计）
 const CATEGORY_RULES: { category: string; keywords: string[] }[] = [
   { category: '听力', keywords: ['听力', '听说', '乐听', '听记', '听写句子', '听力理解'] },
   { category: '口语', keywords: ['口语', '朗读', '跟读', '配音', '口头', '复述', '情景对话', '补全对话', '交际'] },
@@ -84,8 +83,6 @@ export function computeCategoryWeakPoints(
 
   for (const qt of questionTypes) {
     const own = record.scores?.[qt.id];
-    // 2026-10-24 修口径（用户反馈"四个一数据不是当课的"）：
-    // 原实现把"本人没有登记这一题型"当成 0 分，分母却加满分 ——
     // 该题型本课没考/中途加入/漏录时，会凭空算出"得分率 40%、低于班均 28 个百分点"。
     // 现在只统计"本人已登记 + 班里有样本"的题型；真实登记 0 分仍按 0 计（那是真弱）。
     if (typeof own !== 'number' || !Number.isFinite(own)) continue;

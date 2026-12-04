@@ -57,7 +57,6 @@ function bandLabel(score: number, config?: AdaptiveContext['oralRating']): strin
   return (bands.find(b => score >= b.min) ?? bands[bands.length - 1])?.label ?? '';
 }
 
-/** `2026-11-22` → `11月22日`；日期缺失或格式不对就不带 */
 function lessonDay(date?: string): string {
   const match = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(date || '');
   if (!match) return '';
@@ -67,13 +66,7 @@ function lessonDay(date?: string): string {
   return `${month}月${day}日`;
 }
 
-/**
- * 相对班级的位置，一次变化至少这么多个百分点才算「挪动」。
- *
- * 口径依据「学情分析报告·初中」技能（class-analysis-junior）：判断进退要看位置变化而不是绝对分，
- * 因为每次卷子难度不同。技能给的显著阈值是相对上次的 ±10%；这里换算成「相对班级位置的百分点差」后，
- * 按真实数据校准——单次变化达到 5 的占六成多，属正常波动，所以再加一道「连续两次同向」才认定。
- */
+// A trend requires two changes in the same direction relative to the class.
 const TREND_MIN = 5;
 /** 算班中位至少要有这么多人，人太少的中位数说明不了什么 */
 const MIN_CLASS_SIZE = 5;
@@ -111,13 +104,6 @@ export function buildClassMedianRates(
   return result;
 }
 
-/**
- * 只在「最近三次有效小测，在班里的位置连续往同一个方向挪」时才下判断。
- *
- * 为什么不比上一次：拿真实数据算过，单次相对位置变化有六成超过 5 个百分点——
- * 这是课与课之间的正常波动，逐条说出来等于把噪音当信号，还会让家长虚惊或空欢喜。
- * 连续两次同向的只占 4%，这一小部分才值得说一句。
- */
 function trendLine(record: StudentRecord, current: number | undefined, context: AdaptiveContext): string {
   if (current === undefined || !context.history?.length || !context.classMedian) return '';
   const medianOf = (lesson: number) => context.classMedian?.[lesson];
@@ -207,7 +193,6 @@ export function buildAdaptiveFeedback(record: StudentRecord, config: LessonConfi
   }
 
   // 附加项（口语得分等）：不计入小测总分，所以前面的强弱项分析看不到它。
-  // 但只要这节课登记了，家长就该知道——这是真实数据里登记最多的成绩之一。
   for (const q of (config.questionTypes || []).filter(q => q.excludeFromTotal)) {
     const score = scoreValue(record.scores?.[q.id]);
     if (score === undefined) continue;

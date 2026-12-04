@@ -527,10 +527,6 @@ export function schoolScoreIssue({ score, totalScore, classRank, classSize, grad
       (gradeRank !== undefined && gradeRank > gradeSize))) return '年级人数须为正整数且不小于级排';
 }
 
-/**
- * 从文件名里猜考试日期：`期中英语成绩汇总-2026-11-22.xlsx` → `2026-11-22`。
- * Excel 导入本身不带日期，让用户每次手填既麻烦又容易漏（漏了按钮是灰的，点了没反应）。
- */
 export function guessDateFromFileName(name: string): string {
   const match = /(20\d{2})\s*[-_.年/]?\s*(\d{1,2})\s*[-_.月/]?\s*(\d{1,2})/.exec(String(name || ''));
   if (!match) return '';

@@ -12,7 +12,6 @@ interface LessonManagerProps {
   onSelectLesson: (lesson: number) => void;
   onAddLesson: (lesson: number) => void;
   onSaveCurrentLesson: () => void;
-  /** 紧凑模式（2026-10-24）：并入「学情记录表」表头，不再单独占一张卡 */
   compact?: boolean;
 }
 

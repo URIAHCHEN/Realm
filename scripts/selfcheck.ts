@@ -491,7 +491,7 @@ const rateFixed = Math.round((tNormal.reduce((a, r) => a + r.correctRate, 0) / t
 console.log(`      班均正确率：修正后 ${rateFixed}% ｜ 修正前 ${rateBefore}%`);
 check(rateFixed > rateBefore, '修正后班均正确率高于修正前');
 
-// ============ 课后任务表扬榜口径（2026-10-08：按分数若有排名，不依赖"具体分数"字面量） ============
+// ============ 课后任务表扬榜口径 ============
 group('课后任务表扬榜口径');
 const pRec = (over: Partial<StudentRecord>): StudentRecord => ({
   id: 'p', studentName: 'P', lessonNumber: 3, seasons: [], attendance: '准时👍',
@@ -499,7 +499,6 @@ const pRec = (over: Partial<StudentRecord>): StudentRecord => ({
   totalScore: 0, correctRate: 0, rank: 0, date: '2026-10-03', ...over,
 });
 // 老师实际填法：定性选项（很棒哦👏）或纯分数，**没有**"具体分数"这个字面量；
-// 也常常只填定性状态不填数值分（真实数据即如此）→ 无数值分时回退到正向状态入榜
 const praiseRecs = [
   pRec({ id: 'p1', studentName: '甲', listeningStatus: '很棒哦👏', listeningScore: 9 }),
   pRec({ id: 'p2', studentName: '乙', listeningStatus: '完成✅', listeningScore: 7 }),
@@ -650,7 +649,7 @@ group('导入口径（口语不计入小测总分）');
   check(invalidNote.length === 0, '非小测列里的评价值（很棒哦）静默跳过，不再报"不是有效分数"');
 }
 
-// ============ 调课：调入 / 调出 判定（2026-10-16） ============
+// ============ 调课：调入 / 调出 判定 ============
 group('调课调入/调出');
 {
   const base = {
@@ -752,7 +751,7 @@ group('云端条件推送 CAS');
   }
 }
 
-// ============ 反馈模板：空值占位符不得泄露（2026-10-17 用户反馈「有人薄弱项是【薄弱项】字面量」） ============
+// ============ 反馈模板：空值占位符不得泄露 ============
 group('反馈占位符兜底');
 {
   const qts = [
@@ -785,7 +784,7 @@ group('反馈占位符兜底');
     '测试生', undefined, undefined, {}
   );
   check(withWeak.includes('语法') && !withWeak.includes('【薄弱项】'), '有薄弱项：正常替换为板块文案');
-  // 短昵称统一（2026-10-23）：私发称呼只用短昵称（如 诗钰），不再出现全名
+  // 短昵称统一：私发称呼只用短昵称（如 诗钰），不再出现全名
   const named = generatePersonalFeedback(
     { id: 'x3', studentName: '郭诗钰', lessonNumber: 3, seasons: [], attendance: '准时👍', homeworkStatus: '完成✅', listeningStatus: '很棒哦👏', listeningScore: 10, classPerformance: '认真积极', scores: { v1: 10, v2: 10 }, totalScore: 20, correctRate: 100, rank: 1, date: '2026-10-23' } as unknown as StudentRecord,
     cfg as unknown as import('@/types').LessonConfig,
@@ -796,7 +795,7 @@ group('反馈占位符兜底');
   check(!named.includes('郭诗钰家长好'), '称呼不出现全名');
 }
 
-// ============ 详细版反馈（四段式）：按样例口径验收（2026-10-24） ============
+// ============ 详细版反馈（四段式）：按样例口径验收 ============
 group('详细版反馈生成器');
 {
   const qts = [
@@ -845,7 +844,7 @@ group('详细版反馈生成器');
   check(e0 !== e1, '详细版：换一版措辞时鼓励句轮换（同班不撞句）');
 }
 
-// ============ 题型归类：常见题型必须归到正确板块（2026-10-24 用户反馈"其他"） ============
+// ============ 题型归类：常见题型必须归到正确板块 ============
 group('题型板块归类');
 {
   const cases: Array<[string, string]> = [
@@ -862,7 +861,7 @@ group('题型板块归类');
   check(resolveCategory({ id: 'x', name: '课堂小测', fullScore: 10, order: 0 } as unknown as import('@/types').QuestionType, { 课堂小测: '阅读' }) === '阅读', '归类：名称覆盖表优先于兜底');
 }
 
-// ============ 薄弱项口径：未登记题型不得参与（2026-10-24 用户反馈） ============
+// ============ 薄弱项口径：未登记题型不得参与 ============
 group('薄弱项统计口径');
 {
   const qts = [
@@ -884,7 +883,7 @@ group('薄弱项统计口径');
   check(!noClass.some(w => w.category.includes('完形')), '薄弱项：班级无样本的题型不做对比');
 }
 
-// ============ 四个一：占位符/昵称/待提升/新学员/教辅（2026-10-23） ============
+// ============ 四个一：占位符/昵称/待提升/新学员/教辅 ============
 group('四个一生成器');
 {
   const qts4 = [
@@ -915,7 +914,6 @@ group('四个一生成器');
   check(!/时文阅读/.test(fourMat), '参考教辅：不推与弱项无关的资料');
 }
 
-// ============ 2026-10-25：报告成绩池、全勤与稳定话术 ============
 group('报告成绩池：未登记与真实 0 分');
 {
   const reportCfg = {
@@ -1215,7 +1213,6 @@ group('季度成绩单：排名 / 击败比例 / 作业 / 口语口径');
 
 group('季度口语口径 · 取自「口语得分」题型（2026-10-28 线上纠错）');
 {
-  // 真实数据形态：口语是独立题型，满分字段不可靠（有的填 29、有的填 93），
   // 而「课后任务」那栏的 listeningScore 全是 0 —— 早期取的就是它，导致口语恒为 0 分。
   check(isOralQuestionTypeName('口语得分') && isOralQuestionTypeName('朗读'), '题型名含口语/朗读即识别为口语');
   check(!isOralQuestionTypeName('语法选择') && !isOralQuestionTypeName('词汇默写'), '普通题型不会被误判成口语');

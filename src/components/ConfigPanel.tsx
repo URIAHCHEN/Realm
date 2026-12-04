@@ -143,7 +143,7 @@ const availableVariables = [  { key: '【学生昵称】', desc: '学生短昵�
   { key: '【作业内容】', desc: '作业内容' },
 ];
 
-// 变量选择器：定义在模块级，避免每次渲染生成新的组件类型导致子树卸载重建（2026-10-17）
+// 变量选择器：定义在模块级，避免每次渲染生成新的组件类型导致子树卸载重建
 function VariableSelector({
   textareaRef,
   isLessonConfig,
@@ -190,8 +190,7 @@ export function ConfigPanel({
   const defaultFeedbackTextareaRef = useRef<HTMLTextAreaElement>(null);
   const defaultPraiseTextareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // 回填规则（2026-10-17 修正）：只在「换了课次 / 首次挂载」时把外部配置灌进本地草稿。
-  // 旧实现依赖 lessonConfig 引用变化就全量回填——反馈页保存模板、云端拉取等都会换引用，
+  // 回填规则：只在「换了课次 / 首次挂载」时把外部配置灌进本地草稿。
   // 导致这里没点保存的编辑被静默清空。
   const lastSyncKeyRef = useRef<string>('');
   useEffect(() => {

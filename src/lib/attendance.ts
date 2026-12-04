@@ -19,7 +19,6 @@ export function attendanceKind(att: string | undefined | null): AttendanceKind {
   if (s.includes('调课') || /调入|调出/.test(s)) return 'transfer';
   if (s.includes('迟到')) return 'late';
   // 「假」单独判断：病假/事假/公假/丧假 都不含"请假"三个字，
-  // 只匹配"请假"会让这些学生被当成到课，进而照常生成成绩分析（用户反馈的问题）
   if (s.includes('请假') || s.includes('病假') || s.includes('事假') || s.includes('公假') || s.includes('假')) return 'leave';
   if (s.includes('缺勤') || s.includes('缺课') || s.includes('缺席') || s.includes('缺考') || s.includes('旷课')
     || s.includes('未到校') || s.includes('未出勤') || s.includes('没来') || s.includes('未到')) return 'absent';
@@ -55,12 +54,6 @@ export function isTransferRecord(r: StudentRecord): boolean {
   return attendanceKind(r.attendance) === 'transfer';
 }
 
-/**
- * 「有小测数据」= 至少一个题型分是有效数字（含 0）。
- * 用于区分调课＝调入/调出（2026-10-16 用户口径）：
- *  · 考勤=调课 且 有小测数据 → **调入**（从别班调进来／本班补测）→ 分数正常登记、参与各类统计
- *  · 考勤=调课 且 无小测数据 → **调出**（到别的时间段上课，成绩以原班级为准）→ 本课小测不评
- */
 export function hasQuizScores(scores: { [key: string]: unknown } | undefined | null): boolean {
   if (!scores) return false;
   return Object.values(scores).some(v => {

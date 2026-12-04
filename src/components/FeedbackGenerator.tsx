@@ -90,7 +90,6 @@ export function FeedbackGenerator({
   qtCategoryOverrides,
   className
 }: FeedbackGeneratorProps) {
-  // 2026-10-24：把「题型名 → 板块」覆盖表注入题型，下游（薄弱项/长期弱项/建议）与报告完全同口径，
   // 避免同一个题型在报告里是"语法"、在反馈里变成"其他"
   const lessonConfig = useMemo(() => ({
     ...lessonConfigProp,
@@ -126,13 +125,13 @@ export function FeedbackGenerator({
 
   // 反馈模式：常规模板 / 四个一
   const [feedbackMode, setFeedbackMode] = useState<'normal' | 'fourInOne'>('normal');
-  // 四个一下的「精简版 / 详细版」：详细版走四段式生成器（2026-10-24）
+  // 四个一下的「精简版 / 详细版」：详细版走四段式生成器
   const [detailLevel, setDetailLevel] = useState<'brief' | 'detailed'>('brief');
   const [scenario, setScenario] = useState<'daily' | 'afterclass' | 'comm'>('daily');
   const [isNewStudent, setIsNewStudent] = useState(false);
   // 是否附「参考教辅」清单（默认不附——四个一以正文为主，需要时再勾选，避免消息过长）
   const [withMaterials, setWithMaterials] = useState(false);
-  // 教师精灵表导出配置（2026-10-17）：默认「B 姓名 + C 私发反馈」两列；
+  // 教师精灵表导出配置：默认「B 姓名 + C 私发反馈」两列；
   // C 列内容可换（私发 / 四个一 / 学习建议），需要时可勾选再追加一列 D 列
   const [elfOpen, setElfOpen] = useState(false);
   const [elfColC, setElfColC] = useState<'private' | 'fourInOne' | 'advice'>('private');
@@ -330,7 +329,7 @@ export function FeedbackGenerator({
     }
   };
 
-  // 导出教师精灵（企鹅教师助手）个性化文本模板（2026-10-17）
+  // 导出教师精灵（企鹅教师助手）个性化文本模板
   // 范围与「复制对照表」完全一致：只含在课学员（请假/缺勤/调课调出排除）。
   // 默认 B 列姓名 + C 列私发反馈两列；C/D 列内容可换，内容按当前模板草稿实时生成。
   const ELF_SLOT_LABEL: Record<TeacherElfTextSlot, string> = {

@@ -177,7 +177,7 @@ export function StudentReport({
     [classReportRecords, lessonConfigs, attendanceOptions, homeworkOptions, listeningOptions]
   );
 
-  // 饼图数据 - 题型得分分布（2026-10-16：按大题型板块归类，避免十几个题型挤成一片）
+  // 饼图数据 - 题型得分分布
   const pieData = useMemo(() => {
     if (!studentStats) return [];
     const acc = new Map<string, { name: string; color: string; sum: number; full: number }>();
@@ -203,7 +203,6 @@ export function StudentReport({
   }, [studentStats, qtCategoryOverrides]);
 
   // 柱状图数据 - 各课次成绩（支持排序切换）
-  // 2026-10-16：附加「大题型板块」分项得分 —— 图表做成分板块堆叠柱，把板块构成合并进来
   const barData = useMemo(() => {
     const list = studentRecords.filter(r => isReportAssessed(r, lessonConfigs[r.lessonNumber])).map(r => {
       const row: Record<string, number | string> = {
@@ -275,7 +274,6 @@ export function StudentReport({
         班级最高: rates.length ? Math.max(...rates) : 0,
         班级排名: r.rank,
       };
-      // 2026-10-16：把「大题型板块」得分率合并进趋势图（该课次：板块成员合计得分 ÷ 合计满分）
       const cfg = lessonConfigs[r.lessonNumber];
       const acc = new Map<string, { s: number; f: number }>();
       (cfg?.questionTypes || []).filter(qt => !qt.excludeFromTotal).forEach(qt => {
@@ -370,7 +368,7 @@ export function StudentReport({
       console.error('导出图片失败:', err);
       toast.error('导出图片失败：' + (err instanceof Error ? err.message : String(err)));
     } finally {
-      // 无论成败都要清掉导出态：失败时残留会让全站淡入动画停在强制展开态（2026-10-17 修正）
+      // 无论成败都要清掉导出态：失败时残留会让全站淡入动画停在强制展开态
       document.documentElement.removeAttribute('data-exporting');
     }
   };

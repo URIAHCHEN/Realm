@@ -1,20 +1,12 @@
-// Lynn's Realm · macOS 桌面客户端
-//
-// 形态：Electron 壳
-//   · 优先加载线上站点（https://realm.example.invalid）
-//     —— 同源，前端原有的 /api 相对路径照常工作，且改动随线上即时生效
-//   · 网络不可用时回退到随包内置的离线副本（dist-desktop，构建时写死绝对 API）
-//     —— 本地照常录入，联网后自动同步
-//
-// 附加能力：把 macOS 自带的 Vision OCR 包成 realmDesktop.ocr()，供「智能录入」直接读表格照片。
-// 安全：contextIsolation 开启、nodeIntegration 关闭，preload 只暴露最小接口。
-
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const { pathToFileURL } = require('node:url');
 const { execFile } = require('node:child_process');
 
-const REMOTE_URL = 'https://realm.example.invalid/';
+const siteUrl = process.env.REALM_SITE_URL || require('./package.json').realmSiteUrl;
+const remote = siteUrl ? new URL(siteUrl) : null;
+const REMOTE_URL = remote?.protocol === 'https:' && !remote.username && !remote.password ? remote.origin : '';
 const LOCAL_ENTRY = path.join(__dirname, 'dist-desktop', 'index.html');
 
 let mainWindow = null;
@@ -46,6 +38,7 @@ function loadLocal(win) {
 }
 
 function createWindow() {
+  usingLocalCopy = false;
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
@@ -58,38 +51,44 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
-  // 线上优先，失败回退内置副本
-  mainWindow.loadURL(REMOTE_URL).catch(() => {
+  const loadFallback = () => {
     if (!loadLocal(mainWindow)) mainWindow.loadURL('about:blank');
-  });
-  mainWindow.webContents.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
+  };
+  if (REMOTE_URL) mainWindow.loadURL(REMOTE_URL).catch(loadFallback);
+  else loadFallback();
+  mainWindow.webContents.on('did-fail-load', (_e, code, _desc, _url, isMainFrame) => {
     if (!isMainFrame) return;
     if (usingLocalCopy) return;
-    console.warn('[realm] 线上加载失败', code, desc, url);
+    console.warn('[realm] 线上加载失败', code);
     if (!loadLocal(mainWindow)) {
       mainWindow.loadURL('about:blank');
     }
   });
 
-  // 外链走系统浏览器，不在壳内导航
+  const openExternal = url => {
+    if (['http:', 'https:'].includes(new URL(url).protocol)) void shell.openExternal(url);
+  };
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    openExternal(url);
     return { action: 'deny' };
   });
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (url.startsWith(REMOTE_URL) || url.startsWith('file://')) return;
+  const constrainNavigation = (event, url) => {
+    const target = new URL(url);
+    if ((REMOTE_URL && target.origin === REMOTE_URL) || url === pathToFileURL(LOCAL_ENTRY).href) return;
     event.preventDefault();
-    shell.openExternal(url);
-  });
+    openExternal(url);
+  };
+  mainWindow.webContents.on('will-navigate', constrainNavigation);
+  mainWindow.webContents.on('will-redirect', constrainNavigation);
 
   mainWindow.on('closed', () => { mainWindow = null; });
 
   // 离线回退后自动重试线上（每 60s 一次，成功即切回）
-  if (usingLocalCopy) {
+  if (REMOTE_URL) {
     const timer = setInterval(() => {
       if (!mainWindow || mainWindow.isDestroyed()) { clearInterval(timer); return; }
       mainWindow.loadURL(REMOTE_URL).then(() => clearInterval(timer)).catch(() => {});

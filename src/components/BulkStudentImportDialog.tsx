@@ -70,7 +70,7 @@ export function BulkStudentImportDialog({
       const classNameIdx = findIdx(s => s === '班级名称' || (s.includes('名称') && s.includes('班级') && !s.includes('编码')));
       if (nameIdx >= 0 && classCodeIdx >= 0) {
         // 「学员编码」列缺失时回退到第 0 列：若返回 -1，row[-1] 恒为 undefined，
-        // 每一行都会被误报成「学员编码为空」（2026-10-17 修正）
+        // 每一行都会被误报成「学员编码为空」
         return {
           code: codeIdx >= 0 ? codeIdx : 0,
           name: nameIdx,
@@ -133,7 +133,7 @@ export function BulkStudentImportDialog({
     setFileName(file.name);
     const reader = new FileReader();
     reader.onerror = () => {
-      // 读取失败必须收尾，否则 parsing 卡在 true（按钮永久禁用）（2026-10-17 补）
+      // 读取失败必须收尾，否则 parsing 卡在 true（按钮永久禁用）
       toast.error('文件读取失败，请重试或换一个文件');
       setRows([]);
       setParsing(false);

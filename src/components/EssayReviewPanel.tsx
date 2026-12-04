@@ -1,3 +1,4 @@
+import { downloadImage } from '@/lib/imageExport';
 import { useEffect, useId, useRef, useState } from 'react';
 import { BookOpen, Check, ChevronDown, ClipboardCheck, Copy, Download, FileText, ImagePlus, PencilLine, Sparkles } from 'lucide-react';
 import { LearningWorkspaceHeader } from '@/components/LearningWorkspaceHeader';
@@ -187,20 +188,8 @@ export default function EssayReviewPanel({ className, students }: { className: s
     clearStatus();
     setExporting(true);
     try {
-      const target = printArea.current;
-      const html2canvas = (await import('html2canvas')).default;
-      await document.fonts.ready;
-      const scale = Math.min(2, 8192 / target.offsetHeight, Math.sqrt(8_000_000 / (target.offsetWidth * target.offsetHeight)));
-      const canvas = await html2canvas(target, { scale, backgroundColor: '#fff6db', logging: false });
-      const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(
-        value => value ? resolve(value) : reject(new Error('无法生成 PNG')), 'image/png',
-      ));
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = [...[className, selectedStudent].filter(Boolean), '作文评价.png'].join('_').replace(/[\\/:*?"<>|]/g, '_');
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const filename = [className, selectedStudent, '作文评价.png'].filter(Boolean).join('_');
+      await downloadImage(printArea.current, filename, { backgroundColor: '#fff6db' });
       setMessage('评价卡已生成');
     } catch {
       setError('导出失败，请重试');

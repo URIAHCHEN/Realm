@@ -1,3 +1,6 @@
+import { csvRow, safeFileName } from '@/lib/fileExport';
+import { schoolScoreHighlights } from '@/lib/schoolScoreHighlights';
+import { buildTrendExportHTML } from '@/lib/trendExport';
 // 自测脚本（零依赖）：用 esbuild 打包后由 node 直接跑断言。
 // 用法：npm run selfcheck
 // 说明：本项目没有测试框架；这是最轻量的回归护栏——
@@ -25,7 +28,7 @@ import {
   rateOralScore, buildOralRatings, normalizeOralRating, oralRatingForEditing,
   oralDistribution, oralToneClass, oralToneColor, oralKey, DEFAULT_ORAL_RATING,
 } from '@/lib/oralRating';
-import type { LessonConfig, QuestionType, StudentRecord, ClassStats } from '@/types';
+import type { LessonConfig, QuestionType, SchoolScore, StudentRecord, ClassStats } from '@/types';
 import { pushSnapshotConditional, pushLocalSnapshot, fetchCloudState } from '@/lib/cloudSync';
 import { isFullAttendance, isCumulativeFullAttendance, isListeningEligible, rankForLeaderboard, FENGYUN_LIMIT, groupFengyunAwards, buildFengyunRows } from '@/lib/leaderboardRules';
 import { applyRosterChanges, enrolledStudents, planStudentTransfer, repeatedTransferIns, rosterForLesson, shouldJoinOnImport } from '@/lib/classRoster';
@@ -564,8 +567,8 @@ group('学习建议（精简版）');
   const adv = buildCondensedAdvice('甲', srs, st, { '1': cfg2, '2': cfg2 });
   check(adv.startsWith('甲，'), `学习建议带名字前缀（${adv.slice(0, 12)}…）`);
   check(adv.length <= 170, `学习建议长度受护栏约束 = ${adv.length} 字`);
-  check(!/%/.test(adv), '学习建议不堆砌百分比数字（去数字化）');
-  check(adv.includes('这块，'), '含重点题型的行动句（带题型名定位）');
+  check((adv.match(/%/g) ?? []).length === 1, '学习建议用一个实测指标定位阶段表现');
+  check(adv.includes('校内词汇先订正一题'), '含重点题型的行动句（带题型名定位）');
 
   const passed2 = generatePersonalFeedback(
     rec({ id: 's1', studentName: '甲', lessonNumber: 1, totalScore: 28, correctRate: 70, scores: { v1: 20, v2: 8 } }),
@@ -598,7 +601,7 @@ group('入门测趋势导出');
   });
   check(html.includes('陈志佳') && html.includes('L1'), '导出模板含学生与班级');
   check(html.includes('优秀线 85%') && html.includes('及格线 60%'), '导出模板含优秀/及格参考线');
-  check(html.includes('第1次') && html.includes('第3次'), '导出模板含逐次表头');
+  check(html.includes('第1课') && html.includes('第3课'), '导出模板含逐次表头');
   check((html.match(/<polyline/g) || []).length === 3, '折线图正好 3 条序列（最高/平均/本人）');
   check(html.includes('10/26') && html.includes('20/28'), '包含个人名次/班级人数');
   check(!/【[^】]+】/.test(html), '导出模板无未替换的占位符');
@@ -1429,13 +1432,35 @@ group('题型归并 · 同名跨课次溯源');
   check(!!classStats && classStats.questionTypeAvg.length === 1, '班级报告题型均分同样不重复');
 }
 
+group('导出文件与校内成绩高亮');
+{
+  check(csvRow(['班级, A', -5, '=1+2']) === `"班级, A",-5,'=1+2`, 'CSV 保留逗号与真实负分，公式样式文本按文字导出');
+  check(safeFileName('../样例\\甲.png') === '_样例_甲.png', '图片名称保留中文并移除路径字符');
+  const examScores = [
+    { id: 'first', score: 96, totalScore: 100, classRank: 1, gradeRank: 9 },
+    { id: 'second', score: 86, totalScore: 100, classRank: 4, gradeRank: 11 },
+    { id: 'tie-a', score: 81, totalScore: 100, classRank: 9 },
+    { id: 'tie-b', score: 81, totalScore: 100, classRank: 9 },
+    { id: 'other-paper', score: 106, totalScore: 120, classRank: 6 },
+  ] as SchoolScore[];
+  const highlight = schoolScoreHighlights(examScores);
+  const first = highlight.get('first');
+  check(!!first?.score && first.rate && first.classRank && first.gradeRank, '四类亮点独立判定');
+  check(!!highlight.get('tie-a')?.score && !!highlight.get('tie-b')?.score && !highlight.get('other-paper')?.score, '按满分分组，同分并列，样本不足时不标组内高分');
+  const trendImage = buildTrendExportHTML({
+    nickname: '样例', className: '测试班', fullScore: 30, generatedAt: new Date(2026, 10, 1),
+    rows: Array.from({ length: 15 }, (_, i) => ({ lesson: i + 1, rate: 80, classMax: 100, classAvg: 70, rank: 5, size: 20 })),
+  });
+  check((trendImage.match(/<table/g) || []).length === 2 && trendImage.includes('第15课'), '长期趋势按组排版，保留完整课次');
+}
+
 group('报告话术：稳定、可比、去模板腔');
 {
   const a = getOverallFeedback(82, 100);
   const b = getOverallFeedback(82, 100);
   check(a === b && a.length > 0, '同一报告输入反复渲染与导出时话术不变');
   check(getTrajectoryFeedback([50, 60, 70]).includes('正确率比前段高'), '不同满分课次按正确率判断上升趋势');
-  check(getTrajectoryFeedback([80, 70, 60]).includes('正确率有所回落'), '按正确率判断回落趋势');
+  check(getTrajectoryFeedback([80, 70, 60]).includes('正确率比前段低'), '按正确率判断回落趋势');
   const sample = `${a}${getTrajectoryFeedback([80, 70, 60])}`;
   check(!/爆发点|性价比|不是运气|大概能多拿/.test(sample), '报告话术不使用营销化或机械套话');
 }

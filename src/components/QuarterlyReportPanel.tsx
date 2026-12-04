@@ -19,7 +19,8 @@ import {
   quarterlyVariables,
   renderQuarterlyTemplate,
 } from '@/lib/quarterlyStats';
-import html2canvas from 'html2canvas';
+import { downloadImage } from '@/lib/imageExport';
+import { toast } from 'sonner';
 
 const TEMPLATE_KEY = 'xqQuarterlyTemplate';
 
@@ -133,11 +134,10 @@ export function QuarterlyReportPanel({
     if (!cardRef.current || !stats) return;
     setExporting(true);
     try {
-      const canvas = await html2canvas(cardRef.current, { scale: 2, backgroundColor: '#ffffff', useCORS: true });
-      const link = document.createElement('a');
-      link.download = `${getNickname(student)}_${stats.year}Q${quarter?.quarter ?? ''}_季度成绩单.png`;
-      link.href = canvas.toDataURL('image/png');
-      link.click();
+      await downloadImage(cardRef.current, `${student}_${stats.year}Q${quarter?.quarter ?? ''}_季度成绩单.png`);
+    } catch (error) {
+      console.error(error);
+      toast.error('季度成绩单导出失败，请重试');
     } finally {
       setExporting(false);
     }

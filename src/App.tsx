@@ -1,3 +1,4 @@
+import { downloadText } from '@/lib/fileExport';
 import { useState, useEffect, useMemo, useCallback, useRef, Suspense, lazy } from 'react';
 import { Toaster, toast } from 'sonner';
 import { AlertTriangle, BarChart3, BookOpen, Cloud, Download, FileText, History, LogOut, Moon, PawPrint, PencilLine, Send, ShieldCheck, Sun, Trophy, Upload } from 'lucide-react';
@@ -781,18 +782,23 @@ function App() {
       return;
     }
 
-    const nickMap = nicknames[currentClass.id] || {};
-    const workbook = await exportClassRosterToExcel({
-      className: currentClass.name,
-      lessonNumber: currentLessonNumber,
-      enrolledStudents: lessonRoster.enrolled,
-      students: lessonRoster.students,
-      records: currentRecords,
-      nicknames: nickMap,
-      config: currentLessonConfig,
-    });
-    downloadExcel(workbook, `${currentClass.name}第${currentLessonNumber}课名单.xlsx`);
-    toast.success('Excel 名单已导出！');
+    try {
+      const nickMap = nicknames[currentClass.id] || {};
+      const workbook = await exportClassRosterToExcel({
+        className: currentClass.name,
+        lessonNumber: currentLessonNumber,
+        enrolledStudents: lessonRoster.enrolled,
+        students: lessonRoster.students,
+        records: currentRecords,
+        nicknames: nickMap,
+        config: currentLessonConfig,
+      });
+      await downloadExcel(workbook, `${currentClass.name}第${currentLessonNumber}课名单.xlsx`);
+      toast.success('Excel 名单已导出！');
+    } catch (error) {
+      console.error(error);
+      toast.error('Excel 名单导出失败，请重试');
+    }
   };
 
   // 处理导出所有数据为Excel（用于查看/分析，不可用于恢复）
@@ -812,13 +818,7 @@ function App() {
     const data = exportData();
     const stamp = new Date().toISOString().slice(0, 10);
     const json = JSON.stringify(data, null, 2);
-    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `学情数据备份_${stamp}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadText(json, `学情数据备份_${stamp}.json`, 'application/json;charset=utf-8');
     const classCount = Object.keys(data.classes || {}).length;
     toast.success(`备份已导出（${classCount} 个班级）`, {
       description: '该文件可用于「导入备份」恢复，也可拷贝到其他设备'
@@ -1306,6 +1306,9 @@ function App() {
               <StudentReport
                 qtCategoryOverrides={effectiveQtCategories}
                 students={reportStudents}
+                enrolledStudents={enrolledForClass}
+                currentClassId={currentClassId ?? ''}
+                getLessonConfig={lesson => getLessonConfig(currentClassId ?? '', lesson)}
                 records={currentClass?.records || []}
                 schoolScores={currentClass ? Object.fromEntries(reportStudents.map(name => [name, getStudentSchoolScores(name, currentClass.id)])) : {}}
                 lessonConfigs={currentClass?.lessonConfigs || {}}

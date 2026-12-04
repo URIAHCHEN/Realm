@@ -1,3 +1,4 @@
+import { downloadExcel } from '@/lib/excelExport';
 // 批量导入学员：上传「学员编码、学员名称、班级编码、班级名称」四列表格文件，自动解析、校验、按班级编码分班导入
 import { useState, useRef } from 'react';
 import { Button } from '@/components/ui/button';
@@ -209,7 +210,7 @@ export function BulkStudentImportDialog({
     const ws = XLSX.utils.aoa_to_sheet(template);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, '学员名单');
-    XLSX.writeFile(wb, '批量导入学员模板.xlsx');
+    await downloadExcel(wb, '批量导入学员模板.xlsx');
   };
 
   return (

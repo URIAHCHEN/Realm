@@ -4591,3 +4591,8 @@ html[data-exporting] .class-report-shell { box-shadow: none; }
   display: inline-block;
   animation: ux-number-in var(--motion-fast) var(--ease-standard);
 }
+
+.realm-image-sheet {
+  width: 100%;
+  background: #f2f6fc;
+}

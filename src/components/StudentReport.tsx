@@ -1,3 +1,9 @@
+import { ClassImageExport } from '@/components/report/ClassImageExport';
+import { StudentAnalysis } from '@/components/StudentAnalysis';
+import { csvRow, downloadText } from '@/lib/fileExport';
+import { downloadImage } from '@/lib/imageExport';
+import { studentTrendMarkup } from '@/lib/trendExport';
+import { hasLessonEntry } from '@/lib/classRoster';
 import { schoolRankLabel } from '@/lib/scoreIntake';
 import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { toast } from 'sonner';
@@ -25,6 +31,10 @@ import { } from '@/components/ui/label';
 
 interface StudentReportProps {
   students: string[];
+  enrolledStudents: string[];
+  currentClassId: string;
+  getLessonConfig: (lesson: number) => LessonConfig;
+  captureFor?: string;
   records: StudentRecord[];
   schoolScores: { [studentName: string]: SchoolScore[] };
   lessonConfigs: { [lessonNumber: string]: LessonConfig };
@@ -52,22 +62,18 @@ import { PersonalReportView as PersonalReport, ClassReportView as ClassReport } 
 // 报告配色统一走 lib/qtCategories.categoryColor：
 // 旧的一套灰调色板会与趋势图/条形图里的板块颜色对不上，同一个"语法"在两处是两种蓝。
 
-export function StudentReport({
-  students,
-  records,
-  schoolScores,
-  lessonConfigs,
-  getNickname,
-  currentClassName,
-  oralRating,
-  qtCategoryOverrides
-}: StudentReportProps) {
+export function StudentReport(props: StudentReportProps) {
+  const {
+    students, enrolledStudents, records, schoolScores, lessonConfigs, getNickname,
+    currentClassName, currentClassId, getLessonConfig, oralRating, qtCategoryOverrides, captureFor,
+  } = props;
   const [reportMode, setReportMode] = useState<'personal' | 'class'>('personal');
-  const [selectedStudent, setSelectedStudent] = useState<string>(students[0] || '');
+  const [studentSelection, setSelectedStudent] = useState<string>(students[0] || '');
+  const selectedStudent = captureFor ?? studentSelection;
   // 切换班级后，旧班级的学生名可能已不在名单里 —— 否则个人报告恒显示"暂无学习记录"
   useEffect(() => {
-    if (students.length && !students.includes(selectedStudent)) setSelectedStudent(students[0] || '');
-  }, [students, selectedStudent]);
+    if (!captureFor && students.length && !students.includes(selectedStudent)) setSelectedStudent(students[0] || '');
+  }, [students, selectedStudent, captureFor]);
   const [selectedLesson, setSelectedLesson] = useState<number | 'all'>('all');
   const [trendType, setTrendType] = useState<'line' | 'bar' | 'area'>('bar');
   const [scoreSort, setScoreSort] = useState<'lesson' | 'asc' | 'desc'>('lesson');
@@ -76,6 +82,7 @@ export function StudentReport({
   const [distType, setDistType] = useState<'pie' | 'bar' | 'radar'>('radar');
   const classReportRef = useRef<HTMLDivElement>(null);
   const personalReportRef = useRef<HTMLDivElement>(null);
+  const [classImageBusy, setClassImageBusy] = useState(false);
 
   // 所有课次
   const allLessons = useMemo(() => {
@@ -346,65 +353,51 @@ export function StudentReport({
     }));
   }, [studentSchoolScores]);
 
-  // 导出班级报告为图片
+  const reportRange = selectedLesson === 'all' ? '全部课次' : `第${selectedLesson}课`;
   const exportClassReportImage = async () => {
-    if (!classReportRef.current) { toast.error('导出失败：报告内容尚未渲染完成，请稍后重试'); return; }
+    if (!classReportRef.current || classImageBusy) return;
+    setClassImageBusy(true);
     try {
-      const html2canvas = (await import('html2canvas')).default;
-      // 导出前同样需要：展开淡入 + 固定像素宽度（否则会导出空白/图表丢失）
-      document.documentElement.setAttribute('data-exporting', '1');
-      await new Promise(r => setTimeout(r, 700));
-      const __w = Math.max(classReportRef.current.scrollWidth, 1080);
-      const canvas = await html2canvas(classReportRef.current, {
-        backgroundColor: '#ffffff', scale: 2, useCORS: true, logging: false,
-        width: __w, height: classReportRef.current.scrollHeight,
-        windowWidth: __w, windowHeight: classReportRef.current.scrollHeight, scrollX: 0, scrollY: 0,
-      });
-      const link = document.createElement('a');
-      link.download = `${currentClassName}_学情报告_${selectedLesson === 'all' ? '全部课次' : `第${selectedLesson}课`}.png`;
-      link.href = canvas.toDataURL('image/png');
-      link.click();
-    } catch (err) {
-      console.error('导出图片失败:', err);
-      toast.error('导出图片失败：' + (err instanceof Error ? err.message : String(err)));
+      await downloadImage(classReportRef.current, `${currentClassName}_学情报告_${reportRange}.png`, { minWidth: 1080 });
+    } catch (error) {
+      console.error(error);
+      toast.error('班级报告导出失败，请重试');
     } finally {
-      // 无论成败都要清掉导出态：失败时残留会让全站淡入动画停在强制展开态
-      document.documentElement.removeAttribute('data-exporting');
+      setClassImageBusy(false);
     }
   };
 
-  // 导出班级报告为CSV
   const exportClassReportCSV = () => {
     if (!classStats) return;
-    const rows: string[] = [];
-    rows.push(['项目', '数值'].join(','));
-    rows.push(['班级', currentClassName].join(','));
-    rows.push(['课次范围', selectedLesson === 'all' ? '全部课次' : `第${selectedLesson}课`].join(','));
-    rows.push(['平均分', classStats.avgScore].join(','));
-    rows.push(['最高分', classStats.maxScore].join(','));
-    rows.push(['最低分', classStats.minScore].join(','));
-    rows.push(['平均正确率', `${classStats.avgCorrectRate}%`].join(','));
-    rows.push(['参评学生数（去重）', classStats.validCount].join(','));
-    rows.push(['有效测评记录数', classStats.validRecordCount].join(','));
-    rows.push('');
-    rows.push(['分数段', selectedLesson === 'all' ? '人次' : '人数'].join(','));
-    classStats.distribution.forEach(d => rows.push([d.label, d.count].join(',')));
-    rows.push('');
-    rows.push(['题型', '平均分', '满分', '正确率'].join(','));
-    classStats.questionTypeAvg.forEach(qt => rows.push([qt.name, qt.avgScore, qt.fullScore, `${qt.correctRate}%`].join(',')));
-    rows.push('');
-    rows.push(['薄弱题型 Top3'].join(','));
-    classStats.weakPoints.forEach((qt, i) => rows.push([`Top${i + 1}`, qt.name, `${qt.correctRate}%`].join(',')));
-
-    const csv = '\uFEFF' + rows.join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${currentClassName}_班级学情_${selectedLesson === 'all' ? '全部课次' : `第${selectedLesson}课`}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const rows: unknown[][] = [
+      ['项目', '数值'], ['班级', currentClassName], ['课次范围', reportRange],
+      ['平均分', classStats.avgScore], ['最高分', classStats.maxScore], ['最低分', classStats.minScore],
+      ['平均正确率', `${classStats.avgCorrectRate}%`], ['参评学生数（去重）', classStats.validCount],
+      ['有效测评记录数', classStats.validRecordCount], [],
+      ['分数段', selectedLesson === 'all' ? '人次' : '人数'],
+      ...classStats.distribution.map(d => [d.label, d.count]), [],
+      ['题型', '平均分', '满分', '正确率'],
+      ...classStats.questionTypeAvg.map(qt => [qt.name, qt.avgScore, qt.fullScore, `${qt.correctRate}%`]), [],
+      ['薄弱题型', '得分率'],
+      ...classStats.weakPoints.map(qt => [qt.name, `${qt.correctRate}%`]),
+    ];
+    downloadText('\uFEFF' + rows.map(csvRow).join('\n'), `${currentClassName}_班级学情_${reportRange}.csv`, 'text/csv;charset=utf-8');
   };
+
+  const personalView = (
+    <PersonalReport
+      studentRecords={studentRecords} studentStats={studentStats} examTableData={examTableData}
+      pieData={pieData} barData={barData} comboTrend={comboTrend} optionalRows={optionalStudentRows}
+      radarData={radarData} currentClassName={currentClassName} selectedStudent={selectedStudent}
+      getNickname={getNickname} trendType={trendType} setTrendType={setTrendType} scoreSort={scoreSort}
+      setScoreSort={setScoreSort} showListening={showListening} setShowListening={setShowListening}
+      showCorrectRate={showCorrectRate} setShowCorrectRate={setShowCorrectRate} distType={distType}
+      setDistType={setDistType} lessonConfigs={lessonConfigs} customFields={allCustomFields}
+      personalReportRef={personalReportRef} exportOnly={!!captureFor}
+    />
+  );
+
+  if (captureFor) return <div className="report-zoom">{personalView}</div>;
 
   if (students.length === 0) {
     return (
@@ -473,46 +466,34 @@ export function StudentReport({
                     <FileSpreadsheet className="w-4 h-4" />
                     导出CSV
                   </Button>
-                  <Button variant="outline" size="sm" className="gap-2" onClick={exportClassReportImage}>
+                  <Button variant="outline" size="sm" className="gap-2" onClick={exportClassReportImage} disabled={classImageBusy || !classStats}>
                     <ImageIcon className="w-4 h-4" />
                     导出图片
                   </Button>
                 </div>
               </>
             )}
+            <ClassImageExport className={currentClassName} studentNames={enrolledStudents}
+              renderImage={(name, kind) => {
+                const entries = records.filter(row => row.studentName === name && hasLessonEntry(row));
+                if (!entries.length) return null;
+                if (kind === 'trend') return studentTrendMarkup(name, currentClassName, entries, records, getLessonConfig);
+                if (kind === 'report') return <StudentReport {...props} captureFor={name} />;
+                return (
+                  <StudentAnalysis exportOnly isOpen onClose={() => {}} studentName={name} nickname={name}
+                    initialClassId={currentClassId}
+                    allRecords={[{ classId: currentClassId, className: currentClassName, records: entries }]}
+                    recordsByClass={{ [currentClassId]: records }} schoolScores={schoolScores[name] ?? []}
+                    getLessonConfig={(_id, lesson) => getLessonConfig(lesson)} qtCategoryOverrides={qtCategoryOverrides} />
+                );
+              }} />
           </div>
         </CardContent>
       </Card>
 
       <div className="report-zoom">
       {reportMode === 'personal' ? (
-        <PersonalReport
-          studentRecords={studentRecords}
-          studentStats={studentStats}
-          examTableData={examTableData}
-          pieData={pieData}
-          barData={barData}
-          comboTrend={comboTrend}
-          optionalRows={optionalStudentRows}
-
-          radarData={radarData}
-          currentClassName={currentClassName}
-          selectedStudent={selectedStudent}
-          getNickname={getNickname}
-          trendType={trendType}
-          setTrendType={setTrendType}
-          scoreSort={scoreSort}
-          setScoreSort={setScoreSort}
-          showListening={showListening}
-          setShowListening={setShowListening}
-          showCorrectRate={showCorrectRate}
-          setShowCorrectRate={setShowCorrectRate}
-          distType={distType}
-          setDistType={setDistType}
-          lessonConfigs={lessonConfigs}
-          customFields={allCustomFields}
-          personalReportRef={personalReportRef}
-        />
+        personalView
       ) : (
         <div ref={classReportRef} className="class-report-shell space-y-6">
           <ClassReport

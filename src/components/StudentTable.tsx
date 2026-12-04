@@ -1,3 +1,5 @@
+import { captureMarkup } from '@/lib/imageExport';
+import { downloadBlob } from '@/lib/fileExport';
 import { useState, useEffect, useMemo, useRef, type CSSProperties } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -535,32 +537,19 @@ export function StudentTable({
 
   
 
-  // 生成公示图片：离屏渲染学情公示模板 HTML 后截屏，避免截屏实时表格时
-  // 0 宽渐变数据条导致 html2canvas createPattern 报错（InvalidStateError）
+  const [generatingImage, setGeneratingImage] = useState(false);
   const handleGenerateImage = async () => {
-    let container: HTMLDivElement | null = null;
+    if (generatingImage) return;
+    setGeneratingImage(true);
     try {
-      toast.info('正在生成公示图片...');
-      container = document.createElement('div');
-      // 离屏放置：宽度固定保证排版，不产生 0 尺寸渐变元素
-      container.style.cssText = 'position:fixed;left:-20000px;top:0;width:max-content;z-index:-1;opacity:1;pointer-events:none;';
-      container.innerHTML = getPublicityHTML();
-      document.body.appendChild(container);
-      // 等待 DOM 渲染与字体加载
-      await new Promise(r => setTimeout(r, 400));
-      const target = (container.querySelector('.container') as HTMLElement) || (container.firstElementChild as HTMLElement);
-      // html2canvas 约 200KB，仅在点击「生成图片」时按需加载
-      const html2canvas = (await import('html2canvas')).default;
-      const canvas = await html2canvas(target, { backgroundColor: '#ffffff', scale: 2, useCORS: true, logging: false, width: target.offsetWidth, height: target.offsetHeight });
-      const link = document.createElement('a');
-      link.download = `学情公示_第${lessonNumber}课_${new Date().toISOString().split('T')[0]}.png`;
-      link.href = canvas.toDataURL('image/png');
-      link.click();
-      toast.success('公示图片已生成！');
+      const blob = await captureMarkup(getPublicityHTML(), 1200, '.container');
+      downloadBlob(blob, `学情公示_第${lessonNumber}课_${new Date().toISOString().slice(0, 10)}.png`);
+      toast.success('公示图片已生成');
     } catch (error) {
-      toast.error('图片生成失败：' + error);
+      console.error(error);
+      toast.error('公示图片导出失败，请重试');
     } finally {
-      container?.remove();
+      setGeneratingImage(false);
     }
   };
 
@@ -605,7 +594,7 @@ export function StudentTable({
             <Button onClick={onOpenConfig} variant="outline" size="sm" title="课次配置 / 字段 / 显示样式" className="gap-2 rounded-[var(--r-md)] border-[rgb(var(--brand-rgb)/0.25)] text-[color:var(--brand)] hover:bg-[rgb(var(--brand-rgb)/0.06)]">
               <Settings2 className="w-4 h-4" /><span className="hidden sm:inline">课次配置</span>
             </Button>
-            <Button onClick={handleGenerateImage} variant="outline" size="sm" title="生成公示图片" className="gap-2 rounded-[var(--r-md)] border-[rgb(var(--brand-rgb)/0.25)] text-[color:var(--brand)] hover:bg-[rgb(var(--brand-rgb)/0.06)]">
+            <Button onClick={handleGenerateImage} disabled={generatingImage} variant="outline" size="sm" title="生成公示图片" className="gap-2 rounded-[var(--r-md)] border-[rgb(var(--brand-rgb)/0.25)] text-[color:var(--brand)] hover:bg-[rgb(var(--brand-rgb)/0.06)]">
               <Camera className="w-4 h-4" /><span className="hidden sm:inline">生成图片</span>
             </Button>
             <Button onClick={onExportExcel} variant="outline" size="sm" title="导出 Excel" className="gap-2 rounded-[var(--r-md)] border-[rgb(var(--brand-rgb)/0.25)] text-[color:var(--brand)] hover:bg-[rgb(var(--brand-rgb)/0.06)]">

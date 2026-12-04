@@ -151,3 +151,32 @@
 .school-score-result-classes button:is(:hover,[aria-pressed="true"]) { color: var(--score-blue); border-color: rgb(var(--brand-rgb) / .3); }
 .school-score-result-classes button > span { min-width: 0; overflow-wrap: anywhere; }
 .school-score-result-classes small { flex: none; color: var(--ink-4); font-size: .75rem; }
+
+.school-score-highlight-guide {
+  margin-inline: .2rem;
+  color: var(--ink-3);
+  font-size: .8125rem;
+  line-height: 1.6;
+}
+
+.school-score-list-table [data-score-highlight] .school-score-person strong {
+  color: var(--brand-strong);
+}
+
+.school-score-list-table .school-score-number[data-highlight] {
+  display: inline-block;
+  border-radius: 7px;
+  padding: .12em .46em;
+  background: #e5efff;
+  color: #164f9f;
+}
+
+.school-score-list-table .school-score-number[data-highlight="rate"] {
+  background: #dff3ec;
+  color: #11604f;
+}
+
+.school-score-list-table .school-score-number[data-highlight="rank"] {
+  background: #fbedd7;
+  color: #78451b;
+}

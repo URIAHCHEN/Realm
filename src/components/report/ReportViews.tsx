@@ -1,3 +1,4 @@
+import { downloadImage } from '@/lib/imageExport';
 // 学情报告的两个视图组件（个人 / 班级）。
 //
 // 从 StudentReport.tsx 抽出：容器组件原先同时承担"数据装配 + 两个完整视图 + 导出"，
@@ -187,6 +188,7 @@ export interface PersonalReportProps {
   lessonConfigs: { [lessonNumber: string]: LessonConfig };
   customFields: import('@/types').CustomField[];
   personalReportRef?: React.RefObject<HTMLDivElement | null>;
+  exportOnly?: boolean;
 }
 
 // 从组合趋势行里推导出「出现过的板块」（用于趋势图的分类折线）
@@ -303,10 +305,12 @@ export function PersonalReportView({
   setDistType,
   lessonConfigs,
   customFields,
-  personalReportRef
+  personalReportRef,
+  exportOnly = false
 }: PersonalReportProps) {
   // 窄屏下参考线标签会压在柱子上：移动端只留虚线，含义交给章节说明
-  const isMobile = useIsMobile();
+  const isMobileLayout = useIsMobile();
+  const isMobile = isMobileLayout && !exportOnly;
   // 统一使用全站板块配色（qtCategories.categoryColor）：
   // 多色叠在一起就显脏。
   const scoreCategories = useMemo(
@@ -314,7 +318,7 @@ export function PersonalReportView({
     [barData],
   );
   const [isExportingImage, setIsExportingImage] = useState(false);
-  const chartMotion = useChartMotion(isExportingImage);
+  const chartMotion = useChartMotion(isExportingImage || exportOnly);
   const innerRef = useRef<HTMLDivElement>(null);
   const targetRef = (personalReportRef as React.RefObject<HTMLDivElement | null>) || innerRef;
   // 出勤率（0-100）：迟到算到场，请假/调课与未知项不进分母 —— 与全站 attendanceRateOf 同口径
@@ -341,8 +345,8 @@ export function PersonalReportView({
     : undefined;
   const latestRank = Number(latestTrend?.班级排名);
   const overviewLine = latestRow
-    ? `${latestRow.lesson}得分率 ${Number(latestRow.correctRate) || 0}%${Number.isFinite(latestRank) && latestRank > 0 ? `，班级第 ${latestRank} 名` : ''}。${strongestCategory ? `${strongestCategory.name}是当前最稳的一项，得分率 ${Math.round(strongestCategory.rate || 0)}%。` : ''}`
-    : '累计学习记录将在完成测评后形成趋势。';
+    ? `${latestRow.lesson}得分率 ${Number(latestRow.correctRate) || 0}%${Number.isFinite(latestRank) && latestRank > 0 ? `，班级第 ${latestRank} 名` : ''}。`
+    : '本阶段暂无小测成绩。';
 
   // 100% 堆叠条：每次课各板块"得分构成"（分母是该课次已登记板块得分之和）。
   // 用占比而非绝对分：各课次满分不同，绝对高度不可比；占比能看出结构变化。
@@ -392,41 +396,13 @@ export function PersonalReportView({
   const handleExportPersonalImage = async () => {
     if (!targetRef.current || isExportingImage) return;
     setIsExportingImage(true);
-    const target = targetRef.current;
-    const prevWidth = target.style.width;
     try {
-      // 导出前的关键处理（缺一不可，否则会导出大片空白 / 图表丢失）：
-      // ① data-exporting → 截图期间禁用 CSS 入场动画
-      // ② 固定像素宽度 → 克隆文档里 ResponsiveContainer 需要真实宽度，否则图表宽为 0
-      // ③ 清掉高度上限与裁剪 → 否则只截到首屏
-      document.documentElement.setAttribute('data-exporting', '1');
-      const w = Math.max(target.scrollWidth, 1080);
-      target.style.width = w + 'px';
-      await new Promise(r => setTimeout(r, 700));   // 等图表按新宽度重排 + 字体就绪
-      const html2canvas = (await import('html2canvas')).default;
-      const canvas = await html2canvas(target, {
-        backgroundColor: '#ffffff',
-        scale: 2,
-        useCORS: true,
-        logging: false,
-        width: w,
-        height: target.scrollHeight,
-        windowWidth: w,
-        windowHeight: target.scrollHeight,
-        scrollX: 0,
-        scrollY: 0,
-      });
-      const link = document.createElement('a');
-      link.download = `${getNickname(selectedStudent)}_学情报告.png`;
-      link.href = canvas.toDataURL('image/png');
-      link.click();
+      await downloadImage(targetRef.current, `${selectedStudent}_学情报告.png`, { minWidth: 1080 });
       toast.success('个人报告图片已导出');
     } catch (err) {
       console.error(err);
-      toast.error('导出失败：' + err);
+      toast.error('个人报告导出失败，请重试');
     } finally {
-      document.documentElement.removeAttribute('data-exporting');
-      target.style.width = prevWidth;
       setIsExportingImage(false);
     }
   };
@@ -450,7 +426,7 @@ export function PersonalReportView({
           <span className="report-eyebrow">ENGLISH LEARNING REPORT</span>
           <h1 className="report-title">{getNickname(selectedStudent)} · 阶段学情报告</h1>
           <p className="report-subtitle">
-            看见已经做到的，也找到下一步的起点 · {currentClassName}
+            {currentClassName}
           </p>
         </div>
         <div className="report-cover-avatar" aria-hidden="true">
@@ -493,7 +469,7 @@ export function PersonalReportView({
           </div>
         </div>
         <div className="report-overview-tags">
-          {strongestCategory && <span className="is-good">最稳：{strongestCategory.name} {Math.round(strongestCategory.rate || 0)}%</span>}
+          {strongestCategory && <span className="is-good">最高得分率：{strongestCategory.name} {Math.round(strongestCategory.rate || 0)}%</span>}
           {weakestCategory && strongestCategory?.name !== weakestCategory.name && <span className="is-warn">待提升：{weakestCategory.name} {Math.round(weakestCategory.rate || 0)}%</span>}
         </div>
       </div>
@@ -698,7 +674,7 @@ export function PersonalReportView({
                     <Tooltip />
                     <Legend />
                   </PieChart>
-                ) : distType === 'bar' ? (
+                ) : distType === 'bar' || radarData.length < 3 ? (
                   <BarChart data={pieData} layout="vertical" margin={{ top: 6, right: 56, left: 8, bottom: 6 }} barCategoryGap="22%">
                     <CartesianGrid {...GRID} vertical />
                     <XAxis type="number" tickLine={false} axisLine={false} tick={AXIS_TICK_SM} />
@@ -771,7 +747,7 @@ export function PersonalReportView({
             <div className="report-insight-card is-good">
               <span>学习亮点</span>
               <strong>{strongestCategory ? `${strongestCategory.name} ${Math.round(strongestCategory.rate || 0)}%` : '等待更多测评'}</strong>
-              <p>{strongestCategory ? `${Math.round(strongestCategory.value || 0)} / ${Math.round(strongestCategory.full || 0)} 分，这是目前最稳的一项。` : '完成更多课次后会形成稳定画像。'}</p>
+              <p>{strongestCategory ? `${Math.round(strongestCategory.value || 0)} / ${Math.round(strongestCategory.full || 0)} 分，` : '暂无板块得分'}</p>
             </div>
             <div className="report-insight-card is-warn">
               <span>待提升</span>

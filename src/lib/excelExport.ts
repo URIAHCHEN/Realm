@@ -1,3 +1,4 @@
+import { downloadBlob } from '@/lib/fileExport';
 import type { AppConfig, Class, SchoolScore, StudentRecord } from '@/types';
 import { isAbsentRecord, isQuizAssessed, isRecordedQuiz, isTransferRecord, transferDisplayLabel, type QuizConfig } from '@/lib/attendance';
 import { enrolledStudents } from '@/lib/classRoster';
@@ -124,7 +125,8 @@ export async function exportToExcel(data: ExportData, _className: string): Promi
 // 下载Excel文件
 export async function downloadExcel(workbook: XLSXTypes.WorkBook, filename: string) {
   const XLSX = await loadXLSX();
-  XLSX.writeFile(workbook, filename);
+  const bytes: ArrayBuffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array', compression: true });
+  downloadBlob(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), filename);
 }
 
 // 导出单个课次数据为Excel

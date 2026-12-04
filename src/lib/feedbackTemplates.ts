@@ -1,3 +1,4 @@
+import { csvRow, downloadText, safeFileName } from '@/lib/fileExport';
 import type { StudentRecord, ClassStats, LessonConfig, OralRatingConfig } from '@/types';
 import { isAbsentRecord, isTransferIn, isTransferRecord, attendanceKind, isQuizAssessed, isRecordedQuiz, transferDisplayLabel } from '@/lib/attendance';
 import { computeCategoryWeakPoints, formatCategoryWeakPoint, isQtStrong } from '@/lib/weakPoints';
@@ -777,15 +778,8 @@ export function exportToCSV(
   const customFields = lessonConfig.customFields || [];
   const headers = ['学生姓名', '课次', '学习轨迹', '考勤', '课堂表现', '书面作业', '课后任务', ...lessonConfig.questionTypes.map(qt => qt.name), ...customFields.map(cf => cf.name), '总分', '正确率', '排名'];
 
-  // RFC4180 转义：单元格含逗号 / 引号 / 换行时用双引号包裹并转义内部引号。
-  // 考勤、课堂表现、自定义列里出现「,」很常见，不转义会让整行列错位。
-  const esc = (v: unknown): string => {
-    const s = v == null ? '' : String(v);
-    return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
-  };
+  let csv = csvRow(headers) + '\n';
 
-  let csv = headers.map(esc).join(',') + '\n';
-  
   records.forEach(record => {
     const assessed = isQuizAssessed(record, lessonConfig);
     const recorded = isRecordedQuiz(record, lessonConfig);
@@ -803,7 +797,7 @@ export function exportToCSV(
       recorded ? `${record.correctRate}%` : '',
       recorded && record.rank > 0 ? `第${record.rank}名` : ''
     ];
-    csv += row.map(esc).join(',') + '\n';
+    csv += csvRow(row) + '\n';
   });
   
   return '\ufeff' + csv;
@@ -811,32 +805,17 @@ export function exportToCSV(
 
 // 下载HTML文件
 export function downloadHTML(html: string, filename: string) {
-  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(link.href);
+  downloadText(html, filename, 'text/html;charset=utf-8');
 }
 
-// 下载CSV文件
 export function downloadCSV(csv: string, filename: string) {
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(blob);
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(link.href);
+  downloadText(csv, filename, 'text/csv;charset=utf-8');
 }
 
-/** CSV 单元格转义（RFC4180）：含逗号/引号/换行时用双引号包裹并把内部引号转义 */
-export function csvCell(v: unknown): string {
-  const t = v == null ? '' : String(v);
-  return /[,"\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+export function csvCell(value: unknown): string {
+  return csvRow([value]);
 }
 
-/** 导出文件名清洗：去掉各系统的路径/非法字符，避免下载失败或产生怪文件名 */
 export function sanitizeFileName(name: string, fallback = '导出'): string {
-  const t = (name || '').replace(/[\\/:*?"<>|\r\n\t]/g, '_').replace(/\s+/g, ' ').trim();
-  return t || fallback;
+  return safeFileName(name.trim() ? name : fallback);
 }

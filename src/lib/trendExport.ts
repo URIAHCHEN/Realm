@@ -1,11 +1,6 @@
-// 入门测趋势 · 导出图模板
-//
-//  ① 「导出图片」按钮被一起截进图里；
-//  ② 卡片里的 truncate 副标题被 html2canvas 按错误的行盒基线绘制，字形下半截被裁掉（"字体异常"）；
-//  ③ 半透明卡片 + 应用内排版，做单张分享图不够好看、信息也不够全。
-// 现在改为离屏 HTML（内联样式 + 手写 SVG 折线图）→ html2canvas。
-// 好处：行高/内边距/字体全部自控（不会裁字）、字体栈显式声明（不会回退到衬线）、
-// 结构可设计成真正的"报表图"（标题块 + 数据表 + 折线图 + 页脚口径）。
+import { studentLessonTrend } from '@/lib/lessonStats';
+import { getLessonFullScore } from '@/lib/lessonFullScore';
+import type { LessonConfig, StudentRecord } from '@/types';
 import { CHART_FONT_FAMILY, CHART_GOOD, CHART_WARN, CHART_NEUTRAL, CHART_SERIES } from '@/lib/chartTheme';
 
 export interface TrendExportRow {
@@ -94,8 +89,8 @@ function buildChartSVG(rows: TrendExportRow[]): string {
   // X 轴课次 + 名次行（名次变化用箭头，颜色区分进步/退步）
   rows.forEach((r, i) => {
     const cx = x(i);
-    parts.push(`<text x="${round1(cx)}" y="${padT + plotH + 26}" text-anchor="middle" font-size="12.5" fill="#64748b" font-family='${CHART_FONT_FAMILY}'>第${r.lesson}次</text>`);
-    const prev = i > 0 ? rows[i - 1].rank : null;
+    parts.push(`<text x="${round1(cx)}" y="${padT + plotH + 26}" text-anchor="middle" font-size="12.5" fill="#64748b" font-family='${CHART_FONT_FAMILY}'>第${r.lesson}课</text>`);
+    const prev = i > 0 && rows[i - 1].size === r.size && r.rank > 0 ? rows[i - 1].rank : null;
     const arrow = prev == null ? '' : r.rank < prev ? ' ↑' : r.rank > prev ? ' ↓' : ' →';
     const arrowColor = prev == null ? '#64748b' : r.rank < prev ? '#047857' : r.rank > prev ? '#be123c' : '#94a3b8';
     parts.push(`<text x="${round1(cx)}" y="${padT + plotH + 48}" text-anchor="middle" font-size="11.5" font-weight="600" fill="${arrowColor}" font-family='${CHART_FONT_FAMILY}'>${r.rank}/${r.size}${arrow}</text>`);
@@ -108,6 +103,33 @@ function buildChartSVG(rows: TrendExportRow[]): string {
 export function buildTrendExportHTML(input: TrendExportInput): string {
   const { nickname, className, fullScore, rows, generatedAt } = input;
   const timeText = `${generatedAt.getFullYear()}-${String(generatedAt.getMonth() + 1).padStart(2, '0')}-${String(generatedAt.getDate()).padStart(2, '0')} ${String(generatedAt.getHours()).padStart(2, '0')}:${String(generatedAt.getMinutes()).padStart(2, '0')}`;
+  const blocks = Array.from({ length: Math.ceil(rows.length / 12) }, (_, index) =>
+    renderTrendBlock(rows.slice(index * 12, (index + 1) * 12), nickname),
+  ).join('');
+
+  return `<div style="width:1200px;box-sizing:border-box;background:#ffffff;padding:34px 36px 26px;font-family:${CHART_FONT_FAMILY};color:#1f2937;">
+  <div style="height:5px;border-radius:999px;background:linear-gradient(90deg,#0a84ff,#5ac8fa);"></div>
+  <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:20px 0 4px;">
+    <div>
+      <div style="font-size:23px;font-weight:800;letter-spacing:.3px;line-height:1.25;">入门测趋势</div>
+      <div style="margin-top:6px;font-size:13px;color:#64748b;line-height:1.5;">${esc(nickname)} · ${esc(className)} · 共 ${rows.length} 次${fullScore > 0 ? ` · 最近一次满分 ${round1(fullScore)} 分` : ''}</div>
+    </div>
+    <div style="font-size:12px;color:#94a3b8;line-height:1.6;text-align:right;">正确率按各课次满分计算</div>
+  </div>
+  ${blocks}
+  <div style="display:flex;align-items:center;justify-content:center;gap:22px;margin-top:2px;font-size:12.5px;color:#475569;">
+    <span style="display:inline-flex;align-items:center;gap:7px;"><span style="width:22px;height:0;border-top:2px dashed ${CHART_NEUTRAL};display:inline-block;"></span>班级最高</span>
+    <span style="display:inline-flex;align-items:center;gap:7px;"><span style="width:22px;height:3px;background:${CHART_WARN};border-radius:2px;display:inline-block;"></span>班级平均</span>
+    <span style="display:inline-flex;align-items:center;gap:7px;"><span style="width:22px;height:3px;background:${CHART_SERIES[0]};border-radius:2px;display:inline-block;"></span>${esc(nickname)}正确率</span>
+  </div>
+  <div style="margin-top:18px;padding-top:12px;border-top:1px solid #eef2f7;display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:#94a3b8;">
+    <span>学情记录系统 · 入门测趋势</span>
+    <span>生成于 ${timeText}</span>
+  </div>
+</div>`;
+}
+
+function renderTrendBlock(rows: TrendExportRow[], nickname: string): string {
   const rowsHtml = [
     { label: `${nickname}正确率`, bold: true, get: (r: TrendExportRow) => pct(r.rate), color: (v: number) => rateColor(v), val: (r: TrendExportRow) => r.rate },
     { label: '班级最高正确率', bold: false, get: (r: TrendExportRow) => pct(r.classMax), color: () => '#475569', val: (r: TrendExportRow) => r.classMax },
@@ -120,40 +142,43 @@ export function buildTrendExportHTML(input: TrendExportInput): string {
       <tr>
         <td style="padding:11px 14px;text-align:left;font-size:13px;color:#475569;">我的排名 / 班级人数</td>
         ${rows.map((r, i) => {
-          const prev = i > 0 ? rows[i - 1].rank : null;
+          const prev = i > 0 && rows[i - 1].size === r.size && r.rank > 0 ? rows[i - 1].rank : null;
           const color = prev == null ? '#334155' : r.rank < prev ? '#047857' : r.rank > prev ? '#be123c' : '#334155';
           const arrow = prev == null ? '' : r.rank < prev ? ' ↑' : r.rank > prev ? ' ↓' : '';
           return `<td style="padding:11px 14px;text-align:center;font-size:13px;font-weight:700;color:${color};font-variant-numeric:tabular-nums;">${r.rank}/${r.size}${arrow}</td>`;
         }).join('')}
       </tr>`;
 
-  return `<div style="width:1200px;box-sizing:border-box;background:#ffffff;padding:34px 36px 26px;font-family:${CHART_FONT_FAMILY};color:#1f2937;">
-  <div style="height:5px;border-radius:999px;background:linear-gradient(90deg,#0a84ff,#5ac8fa);"></div>
-  <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:20px 0 4px;">
-    <div>
-      <div style="font-size:23px;font-weight:800;letter-spacing:.3px;line-height:1.25;">入门测趋势</div>
-      <div style="margin-top:6px;font-size:13px;color:#64748b;line-height:1.5;">${esc(nickname)} · ${esc(className)} · 共 ${rows.length} 次 · 满分 ${round1(fullScore)} 分</div>
-    </div>
-    <div style="font-size:12px;color:#94a3b8;line-height:1.6;text-align:right;">正确率 = 得分 ÷ 当次满分<br/>请假 / 缺勤课次不计入</div>
-  </div>
-  <table style="width:100%;border-collapse:separate;border-spacing:0;margin-top:18px;border:1px solid #e6ecf5;border-radius:14px;overflow:hidden;">
+  return `  <table style="width:100%;border-collapse:separate;border-spacing:0;margin-top:18px;border:1px solid #e6ecf5;border-radius:14px;overflow:hidden;">
     <thead>
       <tr style="background:#f7f9fc;">
         <th style="padding:11px 14px;text-align:left;font-size:12.5px;font-weight:700;color:#475569;">指标</th>
-        ${rows.map(r => `<th style="padding:11px 14px;text-align:center;font-size:12.5px;font-weight:700;color:#475569;">第${r.lesson}次</th>`).join('')}
+        ${rows.map(r => `<th style="padding:11px 14px;text-align:center;font-size:12.5px;font-weight:700;color:#475569;">第${r.lesson}课</th>`).join('')}
       </tr>
     </thead>
     <tbody>${rowsHtml}</tbody>
   </table>
   <div style="margin-top:22px;">${buildChartSVG(rows)}</div>
-  <div style="display:flex;align-items:center;justify-content:center;gap:22px;margin-top:2px;font-size:12.5px;color:#475569;">
-    <span style="display:inline-flex;align-items:center;gap:7px;"><span style="width:22px;height:0;border-top:2px dashed ${CHART_NEUTRAL};display:inline-block;"></span>班级最高</span>
-    <span style="display:inline-flex;align-items:center;gap:7px;"><span style="width:22px;height:3px;background:${CHART_WARN};border-radius:2px;display:inline-block;"></span>班级平均</span>
-    <span style="display:inline-flex;align-items:center;gap:7px;"><span style="width:22px;height:3px;background:${CHART_SERIES[0]};border-radius:2px;display:inline-block;"></span>${esc(nickname)}正确率</span>
-  </div>
-  <div style="margin-top:18px;padding-top:12px;border-top:1px solid #eef2f7;display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:#94a3b8;">
-    <span>学情记录系统 · 入门测趋势</span>
-    <span>生成于 ${timeText}</span>
-  </div>
-</div>`;
+`;
+}
+
+export function studentTrendMarkup(
+  studentName: string,
+  className: string,
+  records: StudentRecord[],
+  classRecords: StudentRecord[],
+  getConfig: (lesson: number) => LessonConfig,
+): string | null {
+  const trend = studentLessonTrend(records, classRecords, getConfig);
+  if (!trend.length) return null;
+  return buildTrendExportHTML({
+    nickname: studentName,
+    className,
+    fullScore: getLessonFullScore(getConfig(trend[trend.length - 1].lessonNumber)),
+    rows: trend.map(row => ({
+      lesson: row.lessonNumber, rate: row.rate, classMax: row.classMaxRate, classAvg: row.classAvgRate,
+      rank: row.rank, size: row.size,
+    })),
+    generatedAt: new Date(),
+  });
 }

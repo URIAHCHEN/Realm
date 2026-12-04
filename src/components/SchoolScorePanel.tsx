@@ -1,3 +1,5 @@
+import { downloadImage } from '@/lib/imageExport';
+import { schoolScoreHighlights, CLASS_RANK_HIGHLIGHT, GRADE_RANK_HIGHLIGHT, SCORE_RATE_HIGHLIGHT } from '@/lib/schoolScoreHighlights';
 import { schoolExamKey, schoolRank, schoolRankChange, schoolScoreDate, schoolScoreIssue, schoolScoreSubject, type SchoolRankScope, type SchoolScoreRoster } from '@/lib/scoreIntake';
 import { useState, useRef, useMemo } from 'react';
 import { toast } from 'sonner';
@@ -155,24 +157,11 @@ export function SchoolScorePanel({
     if (!trendChartRef.current || !trendStudent || isExportingTrend) return;
     setIsExportingTrend(true);
     try {
-      const target = trendChartRef.current;
-      const html2canvas = (await import('html2canvas')).default;
-      const canvas = await html2canvas(target, {
-        backgroundColor: '#ffffff',
-        scale: 2,
-        useCORS: true,
-        logging: false,
-        width: target.offsetWidth,
-        height: target.offsetHeight
-      });
-      const link = document.createElement('a');
-      link.download = `${getNickname(trendStudent)}_${activeTrendSubject}_校内成绩趋势.png`;
-      link.href = canvas.toDataURL('image/png');
-      link.click();
+      await downloadImage(trendChartRef.current, `${trendStudent}_${activeTrendSubject}_校内成绩趋势.png`);
       toast.success('趋势图已导出');
     } catch (err) {
       console.error(err);
-      toast.error('导出失败：' + err);
+      toast.error('趋势图导出失败，请重试');
     } finally {
       setIsExportingTrend(false);
     }
@@ -198,7 +187,7 @@ export function SchoolScorePanel({
         .map(s => s.score / s.totalScore * 100);
       const avgRate = rates.length ? Math.round(rates.reduce((a, b) => a + b, 0) / rates.length * 10) / 10 : 0;
       return { examId, examName, date, subject, label: [examName, date, subject].filter(Boolean).join(' · '),
-        list: sorted, avgRate };
+        list: sorted, avgRate, highlights: schoolScoreHighlights(list) };
     }).sort((a, b) => b.date.localeCompare(a.date)),
     [groupedScores]
   );
@@ -536,7 +525,8 @@ export function SchoolScorePanel({
           </TabsList>
 
           <TabsContent value="list" className="space-y-4">
-            {examEntries.map(({ examId, examName, date, subject, list, avgRate }) => (
+            <p className="school-score-highlight-guide">突出显示同满分组前三（至少 3 人）、得分率 ≥ {SCORE_RATE_HIGHLIGHT}%、班排前 {CLASS_RANK_HIGHLIGHT} 和级排前 {GRADE_RANK_HIGHLIGHT}</p>
+            {examEntries.map(({ examId, examName, date, subject, list, avgRate, highlights }) => (
               <Card key={examId} className="ios-glass-card school-score-card">
                 <header className="school-score-exam-header">
                   <span className="school-score-icon"><FileSpreadsheet size={18} aria-hidden="true" /></span>
@@ -565,28 +555,30 @@ export function SchoolScorePanel({
                         const displayRate = rate === undefined ? '待核对' : `${Math.round(rate * 10) / 10}%`;
                         const classRanking = schoolRank(score, 'class');
                         const gradeRanking = schoolRank(score, 'grade');
+                        const emphasis = highlights.get(score.id);
+                        const hasHighlight = Object.values(emphasis ?? {}).some(Boolean);
                         return (
-                          <TableRow key={score.id} role="row">
+                          <TableRow key={score.id} role="row" data-score-highlight={hasHighlight || undefined}>
                             <TableCell role="cell" className="school-score-person">
                               <strong>{getNickname(score.studentName)}</strong>
                               {score.school && <small>{score.school}</small>}
                             </TableCell>
                             <TableCell role="cell" data-label="得分">
-                              <strong className="school-score-number">{score.score}</strong>
+                              <strong className="school-score-number" data-highlight={emphasis?.score ? 'score' : undefined}>{emphasis?.score && <span className="sr-only">同满分组前三，</span>}{score.score}</strong>
                               <span className="school-score-secondary"> / {score.totalScore}</span>
                             </TableCell>
                             <TableCell role="cell" data-label="得分率">
                               <div className="school-score-rate">
-                                <strong className="school-score-number">{displayRate}</strong>
+                                <strong className="school-score-number" data-highlight={emphasis?.rate ? 'rate' : undefined}>{emphasis?.rate && <span className="sr-only">高得分率，</span>}{displayRate}</strong>
                                 {rate !== undefined && <span aria-hidden="true"><i style={{ width: `${rate}%` }} /></span>}
                               </div>
                             </TableCell>
                             <TableCell role="cell" data-label="班排">
-                              <strong className="school-score-number">{classRanking?.label || '—'}</strong>
+                              <strong className="school-score-number" data-highlight={emphasis?.classRank ? 'rank' : undefined}>{emphasis?.classRank && <span className="sr-only">班排靠前，</span>}{classRanking?.label || '—'}</strong>
                               {classRanking?.method && <small className="school-score-secondary">{classRanking.method}</small>}
                             </TableCell>
                             <TableCell role="cell" data-label="级排">
-                              <strong className="school-score-number">{gradeRanking?.label || '—'}</strong>
+                              <strong className="school-score-number" data-highlight={emphasis?.gradeRank ? 'rank' : undefined}>{emphasis?.gradeRank && <span className="sr-only">年级排名靠前，</span>}{gradeRanking?.label || '—'}</strong>
                               {gradeRanking?.method && <small className="school-score-secondary">{gradeRanking.method}</small>}
                             </TableCell>
                             <TableCell role="cell"><ScoreSourceDetails score={score} /></TableCell>

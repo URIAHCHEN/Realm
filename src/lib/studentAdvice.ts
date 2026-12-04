@@ -1,118 +1,46 @@
-//
-// 背景：个人报告的「学习建议」是五段式（整体/逐题型/考勤/作业/课后/轨迹），全文 400-600 字，
-// 直接复制发家长太长。这里把同一批话术池**按句子抽取重组**成一段可直接粘贴的精简版：
-//   ① 总评句（话术池首句）② 重点题型行动句（最低得分率题型的"怎么做"）③ 状态句（只报异常）④ 收尾
-// 口径与个人报告完全一致：统计来自 lib/reportStats.computeStudentReportStats（调用方传入），
-// 句子全部取自 lib/reportFeedback 现有话术池（不新造文案，天然保持去 AI 味口径）。
-//
-// "智能"体现在：负面上浮（只报异常项）、去数字堆砌、多弱项合并、同池随机防重、超长自动降级。
 import type { StudentRecord, LessonConfig } from '@/types';
-import { attendanceRateOf } from '@/lib/attendance';
-import {
-  getOverallFeedback,
-  getQuestionTypeFeedback,
-  getAttendanceFeedback,
-  getHomeworkFeedback,
-  getListeningFeedback,
-  getTrajectoryFeedback,
-} from '@/lib/reportFeedback';
+import { attendanceKind, isAbsentRecord } from '@/lib/attendance';
+import { focusedPractice, getRandomFeedback, getTrajectoryFeedback } from '@/lib/reportFeedback';
 
 export interface CondensedAdviceStats {
-  avgScore: number;
   avgQuestionTypeScores: { id: string; name: string; avgScore: number; fullScore: number }[];
-  attendanceStats: { total: number; onTime: number; late: number; absent: number };
   homeworkStats: { excellent: number; good: number; average: number; poor: number };
   learningTrajectory: { lesson: number; score: number; correctRate: number; listeningScore: number }[];
 }
 
-const splitSentences = (text: string): string[] =>
-  text.split(/[。！？]/).map(s => s.trim()).filter(Boolean);
-
-const firstSentence = (text: string): string => {
-  const parts = splitSentences(text);
-  return parts.length ? parts[0] + '。' : '';
-};
-
-const lastSentence = (text: string): string => {
-  const parts = splitSentences(text);
-  return parts.length ? parts[parts.length - 1] + '。' : '';
-};
-
-/** 行动句保底截断：超过 max 字时在最近的句读处收尾，避免生造半句 */
-const clampSentence = (s: string, max = 46): string => {
-  if (s.length <= max) return s;
-  const cut = s.slice(0, max);
-  const idx = Math.max(cut.lastIndexOf('；'), cut.lastIndexOf('，'), cut.lastIndexOf('、'));
-  return (idx >= 10 ? cut.slice(0, idx) : cut) + '。';
-};
-
-/**
- * 生成精简版学习建议（家长可直接粘贴）。
- * @param nickname 学生展示名
- * @param studentRecords 该生全部记录（与个人报告同口径）
- * @param stats computeStudentReportStats 的结果；为空时返回空串
- * @param lessonConfigs 班级课次配置表
- */
 export function buildCondensedAdvice(
   nickname: string,
   studentRecords: StudentRecord[],
   stats: CondensedAdviceStats | null,
-  lessonConfigs: { [lesson: string]: LessonConfig },
+  _lessonConfigs: Record<string, LessonConfig>,
 ): string {
-  if (!stats || studentRecords.length === 0) return '';
-  void lessonConfigs; // 保留既有调用签名；整体与趋势结论统一使用正确率，不跨满分比较原始分。
-  const comparableRates = stats.learningTrajectory.map(t => t.correctRate).filter(Number.isFinite);
-  const overallRate = comparableRates.length
-    ? comparableRates.reduce((sum, value) => sum + value, 0) / comparableRates.length
-    : 0;
-
-  const parts: string[] = [];
-  // ① 总评：话术池首句（带名字前缀，独立成句）
-  parts.push(`${nickname}，${firstSentence(getOverallFeedback(overallRate, 100))}`);
-
-  // ② 重点题型：得分率最低且 <85% 的题型 → 该题型"怎么做"（末句），带题型名便于家长定位
-  const ranked = stats.avgQuestionTypeScores
-    .filter(q => q.fullScore > 0)
-    .map(q => ({ ...q, rate: q.avgScore / q.fullScore }))
-    .sort((a, b) => a.rate - b.rate);
-  const worst = ranked[0];
-  const focus = worst && worst.rate < 0.85
-    ? `${worst.name}这块，${clampSentence(lastSentence(getQuestionTypeFeedback(worst.name, worst.avgScore, worst.fullScore)))}`
+  if (!stats || !studentRecords.length) return '';
+  const measured = stats.learningTrajectory.filter(row => Number.isFinite(row.correctRate)).sort((a, b) => a.lesson - b.lesson);
+  const rates = measured.map(row => row.correctRate);
+  const average = rates.length ? Math.round(rates.reduce((sum, value) => sum + value, 0) / rates.length * 10) / 10 : 0;
+  const lead = rates.length === 1
+    ? `第${measured[0].lesson}课的小测得分率是 ${average}%。`
+    : rates.length > 1 ? getRandomFeedback([
+      `这阶段 ${rates.length} 次小测，平均得分率 ${average}%。`,
+      `把 ${rates.length} 次小测放在一起看，平均得分率是 ${average}%。`,
+      `目前记录了 ${rates.length} 次小测，得分率平均为 ${average}%。`,
+    ], nickname) : '';
+  const focus = stats.avgQuestionTypeScores
+    .filter(row => row.fullScore > 0 && Number.isFinite(row.avgScore) && row.avgScore < row.fullScore * .85)
+    .sort((a, b) => a.avgScore / a.fullScore - b.avgScore / b.fullScore)[0];
+  const practice = focus
+    ? `${focus.name}先订正一题。${focusedPractice(focus.name, nickname)}`
     : '';
-
-  // ③ 状态句：只报异常（考勤 → 作业 → 课后 → 轨迹，取最靠前的异常）；全好则一句概括
-  // 出勤率走统一口径（attendanceRateOf：调课/unknown 不计入分母），
-  // 否则同一学生在报告与建议里会算出两个出勤率
-  const attRate = studentRecords.length > 0
-    ? attendanceRateOf(studentRecords.map(r => r.attendance)) / 100
-    : 1;
-  const hw = stats.homeworkStats;
-  const hwTotal = (hw.excellent + hw.good + hw.average + hw.poor) || 1;
-  const hwRate = hw.excellent / hwTotal;
-  const listening = studentRecords
-    .filter(r => r.listeningStatus === '具体分数' && Number.isFinite(r.listeningScore))
-    .map(r => r.listeningScore);
-  const avgListening = listening.length ? listening.reduce((a, b) => a + b, 0) / listening.length : 0;
-  const traj = stats.learningTrajectory.map(t => t.correctRate);
-  let status = '';
-  const trajFeedback = traj.length >= 3 ? getTrajectoryFeedback(traj) : '';
-  if (attRate < 0.85) status = firstSentence(getAttendanceFeedback(attRate));
-  else if (hwRate < 0.6) status = firstSentence(getHomeworkFeedback(hwRate));
-  else if (listening.length > 0 && avgListening < 70) status = firstSentence(getListeningFeedback(avgListening));
-  else if (trajFeedback && /回落/.test(trajFeedback)) status = firstSentence(trajFeedback);
-  const hasConcern = !!status;
-  if (!status) status = '考勤、作业和课后任务都保持得很好。';
-
-  // ④ 收尾：与状态保持一致（有异常时不说"保持这个节奏"）
-  const close = hasConcern
-    ? '这几处我接着盯，有变化随时跟您说。'
-    : overallRate >= 70
-      ? '保持这个节奏就好。'
-      : '不用着急，一步一步来，有需要随时找我。';
-
-  // 长度护栏：超 150 字先去掉状态句（总评 + 重点 + 收尾信息量最高）
-  let text = [parts[0], focus, status, close].join('');
-  if (text.length > 150) text = [parts[0], focus, close].join('');
-  if (text.length > 170) text = [parts[0], close].join('');
-  return text;
+  const attendance = studentRecords.map(row => attendanceKind(row.attendance));
+  const missed = attendance.filter(kind => kind === 'absent' || kind === 'leave').length;
+  const homework = stats.homeworkStats;
+  const listening = studentRecords.filter(row => !isAbsentRecord(row) && row.listeningStatus === '具体分数' && Number.isFinite(row.listeningScore));
+  const meanListening = listening.length ? listening.reduce((sum, row) => sum + row.listeningScore, 0) / listening.length : 0;
+  const status = missed >= 2 ? `有 ${missed} 课缺席或请假，先补最近一课的笔记和例题。`
+    : homework.poor >= 2 ? `有 ${homework.poor} 次课堂练习需要跟进，先把最近一份补齐并订正。`
+    : listening.length >= 2 && meanListening < 70 ? '复做最近一次课后任务，完成后对照原题检查错处。'
+    : '';
+  const trajectory = lead && !status && !practice ? getTrajectoryFeedback(rates) : '';
+  const content = [lead, practice, status || trajectory].join('');
+  return content ? `${nickname}，${content}` : '';
 }

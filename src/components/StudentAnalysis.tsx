@@ -38,7 +38,9 @@ import {
 } from '@/lib/chartTheme';
 import { useChartMotion } from '@/lib/chartMotion';
 import { getLessonFullScore } from '@/lib/lessonFullScore';
-import { buildTrendExportHTML } from '@/lib/trendExport';
+import { studentTrendMarkup } from '@/lib/trendExport';
+import { captureMarkup } from '@/lib/imageExport';
+import { downloadBlob } from '@/lib/fileExport';
 import { aggregateByCategory } from '@/lib/qtCategories';
 import { studentLessonTrend } from '@/lib/lessonStats';
 
@@ -54,6 +56,7 @@ interface StudentAnalysisProps {
   getLessonConfig: (classId: string, lessonNumber: number) => LessonConfig;
   /** 题型大类归类的人工覆盖（雷达/趋势/对比按大类统计） */
   qtCategoryOverrides?: Record<string, string>;
+  exportOnly?: boolean;
 }
 
 // 图表统一主题（lib/chartTheme）：字体/刻度/网格/tooltip/图例/语义色全站一致
@@ -163,9 +166,10 @@ export function StudentAnalysis({
   initialClassId,
   recordsByClass,
   getLessonConfig,
-  qtCategoryOverrides
+  qtCategoryOverrides,
+  exportOnly = false
 }: StudentAnalysisProps) {
-  const chartMotion = useChartMotion();
+  const chartMotion = useChartMotion(exportOnly);
   const [selectedClassId, setSelectedClassId] = useState(initialClassId);
   const currentClassData = allRecords.find(data => data.classId === selectedClassId) ?? allRecords[0];
   const classRecords = currentClassData ? recordsByClass[currentClassData.classId] : undefined;
@@ -229,16 +233,20 @@ export function StudentAnalysis({
     const min = scores.length ? Math.min(...scores) : 0;
     const avgRate = quizRecords.length
       ? Math.round(quizRecords.reduce((a, r) => a + r.correctRate, 0) / quizRecords.length * 10) / 10 : 0;
-    const latest = quizRecords.at(-1) ?? records[records.length - 1];
+    const latest = quizRecords.at(-1);
     const prev = quizRecords.at(-2);
-    const trend = prev ? Math.round((latest.totalScore - prev.totalScore) * 10) / 10 : 0;
-    const fullScore = getLessonFullScore(getLessonConfig(currentClassData.classId, latest.lessonNumber));
+    const fullScores = new Set(quizRecords.map(record => getLessonFullScore(getLessonConfig(currentClassData.classId, record.lessonNumber))));
+    const [fullScore = 0] = fullScores;
+    const comparable = fullScores.size === 1 && fullScore > 0;
+    const trend = latest && prev ? Math.round((latest.correctRate - prev.correctRate) * 10) / 10 : undefined;
     const attendanceRate = attendanceRateOf(records.map(r => r.attendance));
-    return { total: records.length, avg, max, min, avgRate, latest, trend, fullScore, attendanceRate };
+    const maxRate = quizRecords.length ? Math.max(...quizRecords.map(record => record.correctRate)) : 0;
+    return { total: records.length, avg, max, min, avgRate, maxRate, trend, comparable, fullScore, attendanceRate, assessed: quizRecords.length > 0 };
+
   }, [quizRecords, records, currentClassData, getLessonConfig]);
 
   const trendChartData = useMemo(() =>
-    quizRecords.map(r => ({ name: `D${r.lessonNumber}`, 总分: r.totalScore, 正确率: r.correctRate })),
+    quizRecords.map(r => ({ name: `第${r.lessonNumber}课`, 总分: r.totalScore, 正确率: r.correctRate })),
     [quizRecords]
   );
   const rateAvg = kpis?.avgRate ?? 0;
@@ -280,7 +288,7 @@ export function StudentAnalysis({
   // 各题型「得分率」多线趋势（统一换算成百分比，跨课次可比；
   const qtTrendData = useMemo(() => {
     return records.map(r => {
-      const row: Record<string, string | number | null> = { name: `D${r.lessonNumber}` };
+      const row: Record<string, string | number | null> = { name: `第${r.lessonNumber}课` };
       // 该课次逐题型得分率 → 大类加权聚合（断点＝该课次无此板块数据）
       const items = qtNamesWithData
         .map(name => { const v = rateOfQt(r, name); return v == null ? null : { name, rate: v, count: 1 }; })
@@ -299,40 +307,19 @@ export function StudentAnalysis({
   const handleExportTrend = async () => {
     if (exportingTrend) return;
     setExportingTrend(true);
-    let container: HTMLDivElement | null = null;
     try {
-      const latest = quizRecords.at(-1);
-      const fullScore = latest ? getLessonFullScore(getLessonConfig(currentClassData.classId, latest.lessonNumber)) : 0;
-      container = document.createElement('div');
-      container.style.cssText = 'position:fixed;left:-20000px;top:0;width:1200px;z-index:-1;pointer-events:none;';
-      container.innerHTML = buildTrendExportHTML({
-        nickname,
-        className: currentClassData.className,
-        fullScore,
-        rows: entranceTrend.map(t => ({
-          lesson: t.lesson, rate: t.学生正确率, classMax: t.班级最高, classAvg: t.班级平均,
-          rank: t.班级排名, size: t.班级人数,
-        })),
-        generatedAt: new Date(),
-      });
-      document.body.appendChild(container);
-      // 等 DOM/字体就绪（离屏节点参与布局后再截图，避免空图）
-      await new Promise(r => setTimeout(r, 320));
-      const target = container.firstElementChild as HTMLElement;
-      const html2canvas = (await import('html2canvas')).default;
-      const canvas = await html2canvas(target, {
-        backgroundColor: '#ffffff', scale: 2, useCORS: true, logging: false,
-        width: target.offsetWidth, height: target.offsetHeight,
-      });
-      const a = document.createElement('a');
-      a.href = canvas.toDataURL('image/png');
-      a.download = `${nickname}_入门测趋势.png`;
-      a.click();
-      toast.success(`已导出 ${nickname}_入门测趋势.png`);
-    } catch (e) {
-      toast.error('导出失败：' + (e instanceof Error ? e.message : String(e)));
+      const html = studentTrendMarkup(studentName, currentClassData.className, records, classRecords ?? [],
+        lesson => getLessonConfig(currentClassData.classId, lesson));
+      if (!html) {
+        toast.info('暂无入门测成绩');
+        return;
+      }
+      downloadBlob(await captureMarkup(html), `${studentName}_入门测趋势.png`);
+      toast.success('入门测趋势已导出');
+    } catch (error) {
+      console.error(error);
+      toast.error('趋势图导出失败，请重试');
     } finally {
-      container?.remove();
       setExportingTrend(false);
     }
   };
@@ -371,6 +358,7 @@ export function StudentAnalysis({
   );
 
   if (records.length === 0) {
+    if (exportOnly) return null;
     return (
       <Dialog open={isOpen} onOpenChange={onClose}>
         <DialogContent className="max-w-md">
@@ -386,9 +374,9 @@ export function StudentAnalysis({
     );
   }
 
-  return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-[min(1280px,96vw)] w-[96vw] h-[86vh] sm:h-[84vh] overflow-y-auto rounded-3xl">
+  const Title = exportOnly ? 'h2' : DialogTitle;
+  const analysisContent = (
+    <>
         <DialogHeader className="space-y-0">
           {/* 头部：头像 + 姓名 + 趋势标识 */}
           <div className="flex items-center gap-4 pt-1">
@@ -396,23 +384,23 @@ export function StudentAnalysis({
               {nickname.slice(0, 1)}
             </div>
             <div className="min-w-0">
-              <DialogTitle className="text-2xl font-bold text-slate-800 flex items-center gap-2">
+              <Title className="text-2xl font-bold text-slate-800 flex items-center gap-2">
                 {nickname}
                 <span className="text-sm font-normal text-slate-400">{studentName !== nickname ? studentName : ''}</span>
-              </DialogTitle>
+              </Title>
               <div className="flex items-center gap-2 mt-1 flex-wrap">
                 {currentClassData && (
                   <Badge variant="outline" className="text-xs bg-[rgb(var(--brand-rgb)/0.08)] text-[color:var(--brand)] border-[rgb(var(--brand-rgb)/0.2)]">
                     <Layers className="w-3 h-3 mr-1" />{currentClassData.className}
                   </Badge>
                 )}
-                {kpis && kpis.trend !== 0 && (
+                {kpis && kpis.trend !== undefined && kpis.trend !== 0 && (
                   <Badge variant="outline" className={`text-xs ${kpis.trend > 0 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'}`}>
                     {kpis.trend > 0 ? <TrendingUp className="w-3 h-3 mr-1" /> : <TrendingDown className="w-3 h-3 mr-1" />}
-                    较上次 {kpis.trend > 0 ? '+' : ''}{kpis.trend} 分
+                    较上次 {kpis.trend > 0 ? '+' : ''}{kpis.trend} 个百分点
                   </Badge>
                 )}
-                {kpis && kpis.trend === 0 && records.length > 1 && (
+                {kpis?.trend === 0 && (
                   <Badge variant="outline" className="text-xs bg-slate-50 text-slate-500 border-slate-200">
                     <Minus className="w-3 h-3 mr-1" />与上次持平
                   </Badge>
@@ -444,8 +432,8 @@ export function StudentAnalysis({
         {kpis && (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <KpiCard icon={<BarChart3 className="w-5 h-5 text-white" />} label="累计课次" value={kpis.total} sub="课" tone="bg-gradient-to-br from-sky-400 to-blue-500" />
-            <KpiCard icon={<Target className="w-5 h-5 text-white" />} label="平均分" value={kpis.avg} sub={`/${kpis.fullScore}`} tone="bg-gradient-to-br from-[rgb(var(--brand-rgb))] to-[rgb(var(--brand-rgb)/0.7)]" />
-            <KpiCard icon={<Trophy className="w-5 h-5 text-white" />} label="最高分" value={kpis.max} sub="分" tone="bg-gradient-to-br from-amber-400 to-orange-500" />
+            <KpiCard icon={<Target className="w-5 h-5 text-white" />} label={kpis.comparable ? '平均分' : '平均得分率'} value={kpis.assessed ? (kpis.comparable ? kpis.avg : kpis.avgRate) : '—'} sub={kpis.assessed ? (kpis.comparable ? `/${kpis.fullScore}` : '%') : ''} tone="bg-gradient-to-br from-[rgb(var(--brand-rgb))] to-[rgb(var(--brand-rgb)/0.7)]" />
+            <KpiCard icon={<Trophy className="w-5 h-5 text-white" />} label={kpis.comparable ? '最高分' : '最高得分率'} value={kpis.assessed ? (kpis.comparable ? kpis.max : kpis.maxRate) : '—'} sub={kpis.assessed ? (kpis.comparable ? '分' : '%') : ''} tone="bg-gradient-to-br from-amber-400 to-orange-500" />
             <KpiCard icon={<CalendarCheck className="w-5 h-5 text-white" />} label="出勤率" value={kpis.attendanceRate} sub="%" tone="bg-gradient-to-br from-emerald-400 to-teal-500" />
           </div>
         )}
@@ -453,7 +441,7 @@ export function StudentAnalysis({
         <Tabs defaultValue="overview" className="mt-1">
           {/* 加 ios-tabs-list：全局有 [role=tablist]:not(.ios-tabs-list) 的两列网格规则，
               不排除会变成 2×2 换行；这里是弹窗内的单行 tabs，跟全站标签栏样式一致 */}
-          <TabsList className="ios-tabs-list bg-slate-100/80 rounded-2xl p-1 h-auto">
+          {!exportOnly && <TabsList className="ios-tabs-list bg-slate-100/80 rounded-2xl p-1 h-auto">
             <TabsTrigger value="overview" className="rounded-xl data-[state=active]:bg-white data-[state=active]:shadow-sm gap-1.5">
               <BarChart3 className="w-4 h-4" />成绩总览
             </TabsTrigger>
@@ -463,10 +451,11 @@ export function StudentAnalysis({
             <TabsTrigger value="school" className="rounded-xl data-[state=active]:bg-white data-[state=active]:shadow-sm gap-1.5">
               <School className="w-4 h-4" />校内成绩
             </TabsTrigger>
-          </TabsList>
+          </TabsList>}
 
           {/* 成绩总览 */}
-          <TabsContent value="overview" className="space-y-4 mt-4">
+          <TabsContent value="overview" forceMount={exportOnly || undefined} className="space-y-4 mt-4">
+            {exportOnly && <h3 className="text-base font-semibold text-slate-800">成绩总览</h3>}
             <div className="rounded-2xl bg-white/70 backdrop-blur border border-black/5 p-4 shadow-sm">
               <p className="text-sm font-semibold text-slate-700 flex items-center gap-2">
                 <TrendingUp className="w-4 h-4 text-[color:var(--brand)]" />总分与正确率走势
@@ -510,10 +499,10 @@ export function StudentAnalysis({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="rounded-2xl bg-white/70 backdrop-blur border border-black/5 p-4 shadow-sm">
                 <p className="text-sm font-semibold text-slate-700 mb-3 flex items-center gap-2">
-                  <Activity className="w-4 h-4 text-[color:var(--brand)]" />能力维度雷达
+                  <Activity className="w-4 h-4 text-[color:var(--brand)]" />{radarData.length >= 3 ? '能力维度雷达' : '板块得分率'}
                   <span className="text-xs font-normal text-slate-400">（按板块：语法/词汇/阅读/听说/写作）</span>
                 </p>
-                <div style={{ height: 250 }}>
+                {radarData.length >= 3 ? <div style={{ height: 250 }}>
                   <ResponsiveContainer width="100%" height="100%">
                     <RadarChart data={radarData} cx="50%" cy="50%" outerRadius="75%">
                       <PolarGrid stroke="rgba(15,23,42,0.07)" />
@@ -523,33 +512,29 @@ export function StudentAnalysis({
                       <Tooltip contentStyle={tooltipStyle} labelStyle={TOOLTIP_LABEL} />
                     </RadarChart>
                   </ResponsiveContainer>
-                </div>
-                {/* 强项 / 弱项小结：一眼给结论，同时填满与右列等高的卡片 */}
-                {qtCompareData.length > 0 && (() => {
-                  const byRate = [...qtCompareData].sort((a, b) => b.本人 - a.本人);
-                  const best = byRate[0];
-                  const worst = byRate[byRate.length - 1];
-                  const byGap = [...qtCompareData]
-                    .map(q => ({ ...q, gap: Math.round((q.本人 - q.班均) * 10) / 10 }))
-                    .sort((a, b) => a.gap - b.gap)[0];
-                  return (
-                    <div className="mt-3 pt-3 border-t border-black/5 space-y-1.5 text-xs">
-                      <p className="text-slate-500">
-                        最强板块 <span className="font-semibold text-emerald-600">{best.name} {best.本人}%</span>
-                        <span className="text-slate-400">（{best.mineCount} 次 · {best.members.slice(0, 3).join('、')}）</span>
-                        <span className="mx-2 text-slate-300">|</span>
-                        最弱板块 <span className="font-semibold text-rose-500">{worst.name} {worst.本人}%</span>
-                        <span className="text-slate-400">（{worst.mineCount} 次 · {worst.members.slice(0, 3).join('、')}）</span>
-                      </p>
-                      <p className="text-slate-500">
-                        与班均差距最大：
-                        <span className="font-semibold" style={{ color: byGap.gap >= 0 ? '#047857' : '#b91c1c' }}>
-                          {byGap.name} {byGap.gap >= 0 ? '+' : ''}{byGap.gap}%
-                        </span>
-                        <span className="text-slate-400">（本人 {byGap.本人}% vs 班均 {byGap.班均}%）</span>
-                      </p>
-                    </div>
-                  );
+                </div> : radarData.length ? (
+                  <div className="space-y-3">
+                    {radarData.map(item => (
+                      <div key={item.subject} className="space-y-1.5">
+                        <div className="flex justify-between text-sm text-slate-700">
+                          <span>{item.subject}</span><strong>{item.得分率}%</strong>
+                        </div>
+                        <div className="h-2 overflow-hidden rounded-full bg-blue-50">
+                          <div className="h-full rounded-full bg-blue-500" style={{ width: `${item.得分率}%` }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : <p className="text-sm text-slate-500">暂无板块得分</p>}
+                {qtCompareData.length > 1 && (() => {
+                  const difference = qtCompareData.map(item => ({
+                    ...item, gap: Math.round((item.本人 - item.班均) * 10) / 10,
+                  })).sort((a, b) => a.gap - b.gap)[0];
+                  return difference.gap < 0 ? (
+                    <p className="mt-3 border-t border-black/5 pt-3 text-xs text-slate-600">
+                      {difference.name}低于班均 {Math.abs(difference.gap)} 个百分点。
+                    </p>
+                  ) : null;
                 })()}
               </div>
 
@@ -564,7 +549,7 @@ export function StudentAnalysis({
                       {esc(nickname)} · {currentClassData.className} · 共 {entranceTrend.length} 次
                     </p>
                   </div>
-                  <Button size="sm" variant="outline" className="h-8 gap-1.5 rounded-[var(--r-md)] shrink-0" onClick={handleExportTrend} disabled={exportingTrend}
+                  <Button data-html2canvas-ignore="true" size="sm" variant="outline" className="h-8 gap-1.5 rounded-[var(--r-md)] shrink-0" onClick={handleExportTrend} disabled={exportingTrend}
                     title="导出为 PNG（文件名带学生姓名）">
                     <Download className="w-3.5 h-3.5" />{exportingTrend ? '导出中…' : '导出图片'}
                   </Button>
@@ -709,7 +694,8 @@ export function StudentAnalysis({
           </TabsContent>
 
           {/* 课次明细（时间线） */}
-          <TabsContent value="detail" className="mt-4">
+          <TabsContent value="detail" forceMount={exportOnly || undefined} className="mt-4">
+            {exportOnly && <h3 className="text-base font-semibold text-slate-800">课次明细</h3>}
             <div className="max-h-[52vh] overflow-y-auto pr-1">
               {[...records].reverse().map(record => (
                 <LessonTimelineCard key={record.id} record={record} lessonConfig={getLessonConfig(currentClassData.classId, record.lessonNumber)} />
@@ -718,7 +704,8 @@ export function StudentAnalysis({
           </TabsContent>
 
           {/* 校内成绩 */}
-          <TabsContent value="school" className="space-y-4 mt-4">
+          <TabsContent value="school" forceMount={exportOnly || undefined} className="space-y-4 mt-4">
+            {exportOnly && <h3 className="text-base font-semibold text-slate-800">校内成绩</h3>}
             {schoolData.length === 0 ? (
               <div className="text-center py-10 text-slate-400">
                 <School className="w-14 h-14 mx-auto mb-3" />
@@ -774,6 +761,13 @@ export function StudentAnalysis({
             )}
           </TabsContent>
         </Tabs>
+    </>
+  );
+  if (exportOnly) return <div className="space-y-4 p-6">{analysisContent}</div>;
+  return (
+    <Dialog open={isOpen} onOpenChange={onClose}>
+      <DialogContent className="sm:max-w-[min(1280px,96vw)] w-[96vw] h-[86vh] sm:h-[84vh] overflow-y-auto rounded-3xl">
+        {analysisContent}
       </DialogContent>
     </Dialog>
   );

@@ -1,3 +1,4 @@
+import { downloadExcel } from '@/lib/excelExport';
 // 教师精灵（企鹅教师助手）个性化文本模板导出
 //
 // 背景：用户要把「反馈生成」里每个学生的私发反馈/四个一，直接灌进教师精灵的上传模板。
@@ -103,6 +104,6 @@ export async function exportTeacherElfXlsx(opts: {
   const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
   const cls = (opts.className || '').trim();
   const filename = `教师精灵_个性化文本_${cls ? cls + '_' : ''}第${opts.lessonNumber}课_${ymd}.xlsx`;
-  XLSX.writeFile(wb, filename);
+  await downloadExcel(wb, filename);
   return { filename, truncated };
 }

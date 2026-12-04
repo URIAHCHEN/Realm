@@ -1,3 +1,5 @@
+import { downloadImage } from '@/lib/imageExport';
+import { downloadText } from '@/lib/fileExport';
 import { useState, useMemo, useRef, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,7 +12,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Trophy, Star, TrendingUp, Mic, BookOpen, Users, Copy, Check, Crown, Sparkles, Award, PartyPopper, Download, FileSpreadsheet, FileJson, ChevronDown, ChevronUp, FileText, Image as ImageIcon } from 'lucide-react';
-import { copyToClipboard , csvCell, sanitizeFileName } from '@/lib/feedbackTemplates';
+import { copyToClipboard , csvCell } from '@/lib/feedbackTemplates';
 import { isAbsentRecord, isRecordedQuiz, isTransferRecord } from '@/lib/attendance';
 import { isCumulativeFullAttendance, isListeningEligible, listeningScoreOf, rankForLeaderboard, FENGYUN_LIMIT, buildFengyunRows } from '@/lib/leaderboardRules';
 import { createStudentActivityContext, isStudentActiveAtLesson, isStudentActiveForRange } from '@/lib/studentEligibility';
@@ -505,13 +507,7 @@ export function Leaderboard({
       mimeType = 'application/json;charset=utf-8';
     }
 
-    const blob = new Blob([content], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = sanitizeFileName(filename);
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadText(content, filename, mimeType);
     toast.success(`已导出 ${format.toUpperCase()}`);
     setShowExportMenu(false);
   };
@@ -523,33 +519,18 @@ export function Leaderboard({
     if (!posterExportRef.current || (mode === 'fengyun' && !fengyunExportRef.current) || isExportingImage) return;
     setIsExportingImage(true);
     try {
-      await new Promise(r => setTimeout(r, 120));
-      // 风云榜只截红底海报节点；其他榜单沿用各自海报容器。
-      const target = (mode === 'fengyun' ? fengyunExportRef.current : posterExportRef.current)!;
-      document.documentElement.setAttribute('data-exporting', '1');
-      await new Promise(r => setTimeout(r, 80));
-      const html2canvas = (await import('html2canvas')).default;
-      const exportScale = mode === 'fengyun' ? 2000 / Math.max(1, target.offsetWidth) : 2;
-      const canvas = await html2canvas(target, {
-        backgroundColor: mode === 'fengyun' ? null : (document.documentElement.classList.contains('dark') ? '#101826' : '#ffffff'),
-        scale: exportScale,
-        useCORS: true,
-        logging: false,
-        width: target.offsetWidth,
-        height: target.offsetHeight,
-        ignoreElements: (el) => el.nodeType === 1 && (el as HTMLElement).hasAttribute('data-h2c-ignore')
-      });
-      const link = document.createElement('a');
+      const target = mode === 'fengyun' ? fengyunExportRef.current : posterExportRef.current;
+      if (!target) return;
       const modeLabel = mode === 'top10' ? '前十名' : mode === 'fengyun' ? '风云榜' : mode === 'champion' ? '状元' : mode === 'progress' ? '进步之星' : mode === 'listening' ? '课后任务达人' : '作业表彰';
-      link.download = sanitizeFileName(`表扬榜_${modeLabel}_${rangeText}.png`);
-      link.href = canvas.toDataURL('image/png');
-      link.click();
+      await downloadImage(target, `表扬榜_${modeLabel}_${rangeText}.png`, {
+        backgroundColor: mode === 'fengyun' ? null : (document.documentElement.classList.contains('dark') ? '#101826' : '#ffffff'),
+        maxScale: mode === 'fengyun' ? 2000 / Math.max(1, target.offsetWidth) : 2,
+      });
       toast.success('榜单图片已导出');
     } catch (err) {
       console.error('导出图片失败:', err);
-      toast.error('图片导出失败：' + err);
+      toast.error('榜单图片导出失败，请重试');
     } finally {
-      document.documentElement.removeAttribute('data-exporting');
       setIsExportingImage(false);
     }
   };

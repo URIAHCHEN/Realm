@@ -1,0 +1,41 @@
+name: 云端保活
+
+'on':
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: 查询 Supabase 数据库
+        shell: bash
+        env:
+          SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$SUPABASE_URL" || -z "$SUPABASE_ANON_KEY" ]]; then
+            echo "::error::缺少 Supabase URL 或匿名访问密钥，请检查仓库 Secrets"
+            exit 1
+          fi
+
+          headers=(-H "apikey: $SUPABASE_ANON_KEY")
+          if [[ "$SUPABASE_ANON_KEY" == eyJ*.*.* ]]; then
+            headers+=(-H "Authorization: Bearer $SUPABASE_ANON_KEY")
+          fi
+
+          if status=$(curl --silent --fail --output /dev/null --write-out '%{http_code}' \
+            --proto '=https' --connect-timeout 8 --max-time 20 --retry 2 \
+            "${headers[@]}" "${SUPABASE_URL%/}/rest/v1/app_state?select=id&limit=1") &&
+            [[ "$status" == 200 || "$status" == 206 ]]; then
+            echo "Supabase 数据库查询成功（HTTP ${status}）"
+          else
+            echo "::error::Supabase 数据库查询失败（HTTP ${status:-000}）"
+            exit 1
+          fi
